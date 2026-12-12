@@ -1,0 +1,75 @@
+{
+  "format": "mijia-label-studio",
+  "version": 3,
+  "spec": {
+    "mode": "text",
+    "text": "电源\nA01",
+    "length_mm": 52,
+    "font_family": "微软雅黑",
+    "font_px": 23,
+    "bold": true,
+    "align": "center",
+    "autofit": true,
+    "margin_dots": 6,
+    "qr_data": "https://mi.com",
+    "qr_caption": "",
+    "image_path": "",
+    "threshold": 160,
+    "dither": false,
+    "text_blocks": [
+      {
+        "text": "电源\nA01",
+        "x_dots": 10,
+        "y_dots": 10,
+        "width_dots": 90,
+        "height_dots": 76,
+        "font_family": "微软雅黑",
+        "font_px": 23,
+        "bold": true,
+        "align": "center",
+        "autofit": true,
+        "valign": "top"
+      },
+      {
+        "text": "网线\nA02",
+        "x_dots": 112,
+        "y_dots": 10,
+        "width_dots": 90,
+        "height_dots": 68,
+        "font_family": "微软雅黑",
+        "font_px": 23,
+        "bold": true,
+        "align": "center",
+        "autofit": true,
+        "valign": "top"
+      },
+      {
+        "text": "音频\nA03",
+        "x_dots": 214,
+        "y_dots": 10,
+        "width_dots": 90,
+        "height_dots": 72,
+        "font_family": "微软雅黑",
+        "font_px": 23,
+        "bold": true,
+        "align": "center",
+        "autofit": true,
+        "valign": "top"
+      },
+      {
+        "text": "视频\nA04",
+        "x_dots": 316,
+        "y_dots": 10,
+        "width_dots": 90,
+        "height_dots": 68,
+        "font_family": "微软雅黑",
+        "font_px": 23,
+        "bold": true,
+        "align": "center",
+        "autofit": true,
+        "valign": "top"
+      }
+    ]
+  },
+  "gap_dots": 12
+}

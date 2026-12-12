@@ -1,0 +1,20 @@
+标签工坊 / Mijia Label Studio 1.2.0
+
+This is an independent third-party desktop application for the Xiaomi Mijia
+MJBQDYJ1-WC. It is not an official Xiaomi product or a Windows printer driver.
+
+Protocol reference:
+  Author: jasiek (Jan Szumiec)
+  https://github.com/jasiek/xiaomi-mjbqdyj1-wc-reveng
+  Reference commit: 220bf5a0d1279a60b4573e9eb33d75c6965e112d
+  Reference files: FINDINGS.md, client.py, test_protocol.py
+
+The desktop interface and protocol implementation were written for this task
+using the documented wire format. The upstream website/client is not bundled.
+No standalone LICENSE file was found at the reference commit; this notice does
+not grant additional rights to upstream materials.
+
+Runtime dependencies include PySide6/Qt, Shiboken, Bleak, WinRT, PyCryptodome,
+Pillow and qrcode. Their license and attribution files are included in licenses/.
+The source package includes build instructions so dependencies can be replaced
+and the application rebuilt.

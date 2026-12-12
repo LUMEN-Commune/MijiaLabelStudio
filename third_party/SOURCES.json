@@ -1,0 +1,44 @@
+[
+  {
+    "Name": "Qt-LGPL-3.0-only.txt",
+    "MatchedVersion": true,
+    "Source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/LGPL-3.0-only.txt",
+    "SHA256": "DA7EABB7BAFDF7D3AE5E9F223AA5BDC1EECE45AC569DC21B3B037520B4464768"
+  },
+  {
+    "Name": "Qt-GPL-3.0-only.txt",
+    "MatchedVersion": true,
+    "Source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/GPL-3.0-only.txt",
+    "SHA256": "8CEB4B9EE5ADEDDE47B31E975C1D90C73AD27B6B165A1DCD80C7C545EB65B903"
+  },
+  {
+    "Name": "Qt-GPL-2.0-only.txt",
+    "MatchedVersion": true,
+    "Source": "https://raw.githubusercontent.com/qt/qtbase/v6.12.0/LICENSES/GPL-2.0-only.txt",
+    "SHA256": "8177F97513213526DF2CF6184D8FF986C675AFB514D4E68A404010521B880643"
+  },
+  {
+    "Name": "PyWinRT-3.2.1-MIT.txt",
+    "MatchedVersion": true,
+    "Source": "https://raw.githubusercontent.com/pywinrt/pywinrt/v3.2.1/LICENSE",
+    "SHA256": "6E898069E8B3C6D8D23DC70AC7067CC2B7C9DB14C36DF873026758DB82C0891D"
+  },
+  {
+    "Name": "CPython-3.12.14-LICENSE.txt",
+    "MatchedVersion": true,
+    "Source": "https://raw.githubusercontent.com/python/cpython/v3.12.14/LICENSE",
+    "SHA256": "3B2F81FE21D181C499C59A256C8E1968455D6689D269AA85373BFB6AF41DA3BF"
+  },
+  {
+    "Name": "OpenSSL-3.5.8-LICENSE.txt",
+    "MatchedVersion": true,
+    "Source": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.5.8/LICENSE.txt",
+    "SHA256": "7D5450CB2D142651B8AFA315B5F238EFC805DAD827D91BA367D8516BC9D49E7A"
+  },
+  {
+    "Name": "OpenSSL-3.6.4-LICENSE.txt",
+    "MatchedVersion": true,
+    "Source": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.6.4/LICENSE.txt",
+    "SHA256": "7D5450CB2D142651B8AFA315B5F238EFC805DAD827D91BA367D8516BC9D49E7A"
+  }
+]

@@ -1,0 +1,13 @@
+/.venv/
+/dist/
+/build/
+/self-test/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
+.env
+draft.json
+image-exclusions.txt
+*.mlabel
+!examples/*.mlabel

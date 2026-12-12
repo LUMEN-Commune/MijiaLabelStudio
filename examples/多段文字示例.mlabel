@@ -1,0 +1,58 @@
+{
+  "format": "mijia-label-studio",
+  "version": 2,
+  "spec": {
+    "mode": "text",
+    "text": "电子元件收纳",
+    "length_mm": 60,
+    "font_family": "微软雅黑",
+    "font_px": 28,
+    "bold": true,
+    "align": "center",
+    "autofit": true,
+    "margin_dots": 6,
+    "qr_data": "https://mi.com",
+    "qr_caption": "",
+    "image_path": "",
+    "threshold": 160,
+    "dither": false,
+    "text_blocks": [
+      {
+        "text": "电子元件收纳",
+        "x_dots": 8,
+        "y_dots": 6,
+        "width_dots": 464,
+        "height_dots": 36,
+        "font_family": "微软雅黑",
+        "font_px": 28,
+        "bold": true,
+        "align": "center",
+        "autofit": true
+      },
+      {
+        "text": "电阻 · 电容",
+        "x_dots": 8,
+        "y_dots": 48,
+        "width_dots": 230,
+        "height_dots": 40,
+        "font_family": "微软雅黑",
+        "font_px": 24,
+        "bold": true,
+        "align": "center",
+        "autofit": true
+      },
+      {
+        "text": "2026-10-16",
+        "x_dots": 242,
+        "y_dots": 48,
+        "width_dots": 230,
+        "height_dots": 40,
+        "font_family": "微软雅黑",
+        "font_px": 22,
+        "bold": false,
+        "align": "center",
+        "autofit": true
+      }
+    ]
+  }
+}
