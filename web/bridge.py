@@ -261,10 +261,54 @@ class WebBleClient:
             return False
         return bool(self._device.gatt.connected)
 
+    async def _wake_device_if_supported(self) -> None:
+        watch = getattr(self._device, "watchAdvertisements", None)
+        if not callable(watch) or create_proxy is None:
+            return
+        seen = asyncio.Event()
+        abort_ctrl = js.AbortController.new() if hasattr(js, "AbortController") else None
+
+        def _on_adv(_event):
+            seen.set()
+
+        proxy = create_proxy(_on_adv)
+        try:
+            self._device.addEventListener("advertisementreceived", proxy)
+            opts = to_js({"signal": abort_ctrl.signal}) if abort_ctrl is not None else None
+            coro = watch(opts) if opts is not None else watch()
+            await asyncio.wait_for(coro, timeout=2.0)
+            await asyncio.wait_for(seen.wait(), timeout=2.5)
+        except Exception:
+            pass
+        finally:
+            try:
+                if abort_ctrl is not None:
+                    abort_ctrl.abort()
+            except Exception:
+                pass
+            try:
+                self._device.removeEventListener("advertisementreceived", proxy)
+                proxy.destroy()
+            except Exception:
+                pass
+
     async def connect(self) -> None:
         if self._device is None:
             raise PrinterBackendError("未找到已授权的蓝牙设备，请先点击“选择并连接打印机”。")
-        server = await self._device.gatt.connect()
+        if not self.is_connected:
+            await self._wake_device_if_supported()
+        try:
+            server = await asyncio.wait_for(self._device.gatt.connect(), timeout=10.0)
+        except asyncio.TimeoutError as exc:
+            try:
+                if self.is_connected:
+                    self._device.gatt.disconnect()
+            except Exception:
+                pass
+            raise PrinterBackendError(
+                "连接超时（刷新页面后部分蓝牙实现需要重新扫描），请点击“选择并连接打印机”。"
+            ) from exc
+
         if self._disconnected_callback is not None and create_proxy is not None:
             def _on_disc(_event):
                 self._disconnected_callback(self)
@@ -272,9 +316,12 @@ class WebBleClient:
             self._disconnect_proxy = create_proxy(_on_disc)
             self._device.addEventListener("gattserverdisconnected", self._disconnect_proxy)
 
-        js_service = await server.getPrimaryService(SERVICE_UUID)
-        js_write = await js_service.getCharacteristic(WRITE_UUID)
-        js_notify = await js_service.getCharacteristic(NOTIFY_UUID)
+        try:
+            js_service = await asyncio.wait_for(server.getPrimaryService(SERVICE_UUID), timeout=8.0)
+            js_write = await asyncio.wait_for(js_service.getCharacteristic(WRITE_UUID), timeout=5.0)
+            js_notify = await asyncio.wait_for(js_service.getCharacteristic(NOTIFY_UUID), timeout=5.0)
+        except asyncio.TimeoutError as exc:
+            raise PrinterBackendError("读取打印机 GATT 服务超时，请点击“选择并连接打印机”重试。") from exc
         chars = {
             WRITE_UUID: _WebBleChar(js_write, SERVICE_UUID, WRITE_UUID),
             NOTIFY_UUID: _WebBleChar(js_notify, SERVICE_UUID, NOTIFY_UUID),
