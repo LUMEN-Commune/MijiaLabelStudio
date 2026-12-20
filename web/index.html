@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>米家标签工坊 Web · MijiaLabelStudio</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>米家标签工坊 Web</h1>
+      <div class="subtitle">MJBQDYJ1-WC · Python WASM (Pyodide) + Web Bluetooth</div>
+    </div>
+    <div class="topbar-right">
+      <span id="runtimeStatus" class="pill">正在初始化 Pyodide 运行时…</span>
+      <span id="fontStatus" class="pill">字体准备中…</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="sidebar">
+      <section class="card">
+        <div class="eyebrow">蓝牙打印机</div>
+        <div class="status-box">
+          <div id="bleStatus" class="status-line">○ 尚未连接</div>
+          <div id="bleBattery" class="battery-line">电量 — · 状态待连接</div>
+        </div>
+        <div class="stack">
+          <button id="btnConnect" class="btn primary full" disabled>选择并连接打印机</button>
+          <button id="btnReconnect" class="btn full hidden" disabled>重连上次设备</button>
+          <button id="btnDisconnect" class="btn full hidden">断开打印机</button>
+          <div id="bleHint" class="hint">请使用 Chrome / Edge 浏览器（HTTPS 或 localhost），开机后点击连接。</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="eyebrow">打印与导出</div>
+        <div class="stack">
+          <div class="row between">
+            <label for="copies">打印份数</label>
+            <input id="copies" type="number" min="1" max="99" value="1" />
+          </div>
+          <button id="btnPrint" class="btn primary print-btn" disabled>打印标签</button>
+          <div class="row">
+            <button id="btnExportPng" class="btn chip" disabled>导出 PNG</button>
+            <button id="btnSaveTpl" class="btn chip" disabled>保存模板</button>
+            <button id="btnLoadTpl" class="btn chip" disabled>载入模板</button>
+            <input id="tplFileInput" type="file" accept=".mlabel,.json" class="hidden" />
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="eyebrow">字体来源</div>
+        <div class="stack">
+          <button id="btnLocalFonts" class="btn chip full" disabled>读取本机字体 (Chrome/Edge)</button>
+          <button id="btnUploadFont" class="btn chip full" disabled>上传本地字体 (.ttf/.otf/.ttc)</button>
+          <input id="fontFileInput" type="file" accept=".ttf,.otf,.ttc" multiple class="hidden" />
+          <div class="hint">默认自动加载开源思源黑体；在 Chrome/Edge 中可直接授权读取系统已安装字体。</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="eyebrow">快捷模板</div>
+        <div class="row">
+          <button class="btn chip preset-btn" data-text="米家标签&#10;让收纳更有序" data-len="40">米家标签</button>
+          <button class="btn chip preset-btn" data-text="收纳箱 #01&#10;充电线 / 适配器" data-len="45">收纳盒</button>
+          <button class="btn chip preset-btn" data-text="路由器电源 12V" data-len="35">线缆标签</button>
+        </div>
+      </section>
+    </aside>
+
+    <section class="main">
+      <div id="noticeBar" class="notice">正在加载 Python WASM 渲染与蓝牙协议引擎，请稍候…</div>
+
+      <section class="card">
+        <div class="preview-header">
+          <div>
+            <span class="card-title" style="margin:0;">标签预览</span>
+            <span id="sizeLabel" class="hint" style="margin-left:8px;">320 × 96 dots · 热敏黑白</span>
+          </div>
+          <div class="row">
+            <label class="checkbox-label">
+              <input id="smoothPreview" type="checkbox" checked />
+              <span>清晰预览</span>
+            </label>
+          </div>
+        </div>
+        <div class="preview-wrap">
+          <canvas id="previewCanvas" tabindex="0"></canvas>
+        </div>
+        <div id="renderHint" class="hint" style="margin-top:8px;">点击编号框选择文字，拖动调整位置；方向键微调，Shift + 方向键移动 1 mm。</div>
+      </section>
+
+      <section class="card">
+        <div class="row between" style="margin-bottom:12px;">
+          <div class="row">
+            <label for="lengthMm">标签长度 (mm)</label>
+            <input id="lengthMm" type="number" min="10" max="150" value="40" />
+            <label for="marginDots">边距 (dots)</label>
+            <input id="marginDots" type="number" min="0" max="16" value="6" />
+          </div>
+        </div>
+
+        <div class="tabs">
+          <button class="tab-btn active" data-mode="text">文字</button>
+          <button class="tab-btn" data-mode="qr">二维码</button>
+          <button class="tab-btn" data-mode="image">图片</button>
+        </div>
+
+        <!-- Text Mode -->
+        <div id="panel-text" class="tab-panel active">
+          <div class="row">
+            <select id="blockSelector"></select>
+            <button id="btnAddBlock" class="btn chip">+ 添加文字块</button>
+            <button id="btnDupBlock" class="btn chip">复制</button>
+            <button id="btnDelBlock" class="btn chip">删除</button>
+            <button id="btnUniformFont" class="btn chip">统一字体</button>
+            <button id="btnSpaceH" class="btn chip">左右均分</button>
+            <button id="btnSpaceV" class="btn chip">上下均分</button>
+          </div>
+
+          <textarea id="textInput" rows="3" placeholder="输入当前文字块的内容，回车换行…">米家标签
+让收纳更有序</textarea>
+
+          <div class="font-bar">
+            <select id="fontFamily"></select>
+            <label for="fontSize">字号</label>
+            <input id="fontSize" type="number" min="8" max="72" value="32" />
+            <label class="checkbox-label"><input id="boldCheck" type="checkbox" checked /><span>加粗</span></label>
+            <select id="alignSelect">
+              <option value="center">水平居中</option>
+              <option value="left">左对齐</option>
+              <option value="right">右对齐</option>
+            </select>
+            <select id="valignSelect">
+              <option value="center">垂直居中</option>
+              <option value="top">顶部对齐</option>
+              <option value="bottom">底部对齐</option>
+            </select>
+            <label class="checkbox-label"><input id="autofitCheck" type="checkbox" checked /><span>自动缩小</span></label>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="blockX">X (dots)</label>
+              <input id="blockX" type="number" min="0" max="1200" value="6" />
+            </div>
+            <div class="field">
+              <label for="blockY">Y (dots)</label>
+              <input id="blockY" type="number" min="0" max="96" value="6" />
+            </div>
+            <div class="field">
+              <label for="blockW">宽 (dots)</label>
+              <input id="blockW" type="number" min="8" max="1200" value="308" />
+            </div>
+            <div class="field">
+              <label for="blockH">高 (dots)</label>
+              <input id="blockH" type="number" min="8" max="96" value="84" />
+            </div>
+          </div>
+        </div>
+
+        <!-- QR Mode -->
+        <div id="panel-qr" class="tab-panel">
+          <div class="field">
+            <label for="qrData">二维码内容</label>
+            <input id="qrData" type="text" value="https://mi.com" placeholder="短网址、编号或文字" />
+          </div>
+          <div class="field">
+            <label for="qrCaption">旁边的文字（可选，支持换行）</label>
+            <textarea id="qrCaption" rows="2" placeholder="可选，打印在二维码右侧，回车换行…"></textarea>
+          </div>
+          <div class="hint">纸带较窄，请使用短内容，并在打印后用手机验证识读。</div>
+        </div>
+
+        <!-- Image Mode -->
+        <div id="panel-image" class="tab-panel">
+          <div class="row">
+            <button id="btnChooseImage" class="btn">选择本地图片</button>
+            <button id="btnClearImage" class="btn chip">清空</button>
+            <span id="imageName" class="hint">支持 PNG / JPG / BMP / WebP</span>
+            <input id="imageFileInput" type="file" accept="image/*" class="hidden" />
+          </div>
+          <div class="row">
+            <label for="threshold">黑白阈值</label>
+            <input id="threshold" type="range" min="0" max="255" value="160" />
+            <span id="thresholdVal">160</span>
+            <label class="checkbox-label"><input id="ditherCheck" type="checkbox" /><span>照片抖动</span></label>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
