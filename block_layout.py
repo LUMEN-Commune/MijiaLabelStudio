@@ -5,29 +5,39 @@ from label_renderer import DOTS_PER_MM, PRINT_WIDTH_DOTS, LabelSpec, TextBlock, 
 
 
 class LayoutOverflow(ValueError):
-    def __init__(self, horizontal: bool, needed: int):
+    def __init__(self, horizontal: bool, needed: int, expandable: bool | None = None):
         mm = needed / DOTS_PER_MM
-        self.length_mm = (needed + DOTS_PER_MM - 1) // DOTS_PER_MM if horizontal else None
-        if horizontal:
-            reason = (f"横排需要 {mm:g} mm，请减小间距或缩窄文字框。"
+        if expandable is None:
+            expandable = horizontal
+        self.length_mm = (needed + DOTS_PER_MM - 1) // DOTS_PER_MM if expandable else None
+        direction = "横排" if horizontal else "竖排"
+        if expandable:
+            reason = (f"{direction}需要 {mm:g} mm，请减小间距或缩小文字框。"
                       if self.length_mm <= 150 else
-                      f"横排需要 {mm:g} mm，超过 150 mm 上限。请减小间距或缩窄文字框。")
+                      f"{direction}需要 {mm:g} mm，超过 150 mm 上限。请减小间距或缩小文字框。")
         else:
-            reason = f"竖排需要 {mm:g} mm，纸带可打印高度为 12 mm。请减小间距或框高。"
+            reason = f"{direction}需要 {mm:g} mm，纸带可打印宽度为 12 mm。请减小间距或文字框尺寸。"
         super().__init__(reason)
 
 
-def space_blocks(blocks: list[TextBlock], length_mm: int, gap: int, horizontal: bool) -> list[TextBlock]:
+def space_blocks(
+    blocks: list[TextBlock],
+    length_mm: int,
+    gap: int,
+    horizontal: bool,
+    vertical: bool = False,
+) -> list[TextBlock]:
     """Use the current reading order without changing block identity or size."""
     if type(gap) is not int or gap < 0:
         raise ValueError("间距必须是非负的整数点数。")
     if len(blocks) < 2:
         raise ValueError("请先添加第二个文字块。")
     start, size = ("x_dots", "width_dots") if horizontal else ("y_dots", "height_dots")
-    span = length_mm * DOTS_PER_MM if horizontal else PRINT_WIDTH_DOTS
+    expandable = horizontal != vertical
+    span = length_mm * DOTS_PER_MM if expandable else PRINT_WIDTH_DOTS
     needed = sum(getattr(b, size) for b in blocks) + gap * (len(blocks) - 1)
     if needed > span:
-        raise LayoutOverflow(horizontal, needed)
+        raise LayoutOverflow(horizontal, needed, expandable=expandable)
     result = [replace(b) for b in blocks]
     ordered = sorted(result, key=lambda b: getattr(b, start))
     # Preserve the leading edge unless the whole group must slide to fit.
