@@ -261,6 +261,27 @@ class WebBleClient:
             return False
         return bool(self._device.gatt.connected)
 
+    @staticmethod
+    async def _race_js(js_promise: Any, timeout_s: float, timeout_msg: str) -> Any:
+        """Race a JS Promise against a JS setTimeout so un-cancellable promises never hang."""
+        if js is None:
+            try:
+                return await asyncio.wait_for(js_promise, timeout=timeout_s)
+            except asyncio.TimeoutError as exc:
+                raise PrinterBackendError(timeout_msg) from exc
+        timer = js.eval(
+            f"(p, ms) => new Promise((res, rej) => {{"
+            f"  const t = setTimeout(() => rej(new Error('__BLE_TIMEOUT__')), ms);"
+            f"  Promise.resolve(p).then(v => {{ clearTimeout(t); res(v); }}, e => {{ clearTimeout(t); rej(e); }});"
+            f"}})"
+        )
+        try:
+            return await timer(js_promise, int(timeout_s * 1000))
+        except Exception as exc:
+            if "__BLE_TIMEOUT__" in str(exc):
+                raise PrinterBackendError(timeout_msg) from exc
+            raise
+
     async def _wake_device_if_supported(self) -> None:
         watch = getattr(self._device, "watchAdvertisements", None)
         if not callable(watch) or create_proxy is None:
@@ -276,7 +297,7 @@ class WebBleClient:
             self._device.addEventListener("advertisementreceived", proxy)
             opts = to_js({"signal": abort_ctrl.signal}) if abort_ctrl is not None else None
             coro = watch(opts) if opts is not None else watch()
-            await asyncio.wait_for(coro, timeout=2.0)
+            await self._race_js(coro, 2.0, "watchAdvertisements timeout")
             await asyncio.wait_for(seen.wait(), timeout=2.5)
         except Exception:
             pass
@@ -298,16 +319,18 @@ class WebBleClient:
         if not self.is_connected:
             await self._wake_device_if_supported()
         try:
-            server = await asyncio.wait_for(self._device.gatt.connect(), timeout=10.0)
-        except asyncio.TimeoutError as exc:
+            server = await self._race_js(
+                self._device.gatt.connect(),
+                10.0,
+                "连接超时（刷新页面后 WebBT 等蓝牙扩展需要重新扫描），请点击“选择并连接打印机”。",
+            )
+        except PrinterBackendError:
             try:
                 if self.is_connected:
                     self._device.gatt.disconnect()
             except Exception:
                 pass
-            raise PrinterBackendError(
-                "连接超时（刷新页面后部分蓝牙实现需要重新扫描），请点击“选择并连接打印机”。"
-            ) from exc
+            raise
 
         if self._disconnected_callback is not None and create_proxy is not None:
             def _on_disc(_event):
@@ -316,12 +339,21 @@ class WebBleClient:
             self._disconnect_proxy = create_proxy(_on_disc)
             self._device.addEventListener("gattserverdisconnected", self._disconnect_proxy)
 
-        try:
-            js_service = await asyncio.wait_for(server.getPrimaryService(SERVICE_UUID), timeout=8.0)
-            js_write = await asyncio.wait_for(js_service.getCharacteristic(WRITE_UUID), timeout=5.0)
-            js_notify = await asyncio.wait_for(js_service.getCharacteristic(NOTIFY_UUID), timeout=5.0)
-        except asyncio.TimeoutError as exc:
-            raise PrinterBackendError("读取打印机 GATT 服务超时，请点击“选择并连接打印机”重试。") from exc
+        js_service = await self._race_js(
+            server.getPrimaryService(SERVICE_UUID),
+            8.0,
+            "读取打印机 GATT 服务超时，请点击“选择并连接打印机”重试。",
+        )
+        js_write = await self._race_js(
+            js_service.getCharacteristic(WRITE_UUID),
+            5.0,
+            "读取打印机写入特征超时，请重试。",
+        )
+        js_notify = await self._race_js(
+            js_service.getCharacteristic(NOTIFY_UUID),
+            5.0,
+            "读取打印机通知特征超时，请重试。",
+        )
         chars = {
             WRITE_UUID: _WebBleChar(js_write, SERVICE_UUID, WRITE_UUID),
             NOTIFY_UUID: _WebBleChar(js_notify, SERVICE_UUID, NOTIFY_UUID),

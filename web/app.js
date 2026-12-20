@@ -495,7 +495,16 @@ async function connectBleDevice(device) {
   updateBleButtons();
   setNotice(`正在连接 ${device.name || "MJBQDYJ1-WC"} 并读取状态…`);
   try {
-    const res = JSON.parse(await bridge.ble_connect(device));
+    const rawRes = await Promise.race([
+      bridge.ble_connect(device),
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error("连接超时（刷新页面后 WebBT 等蓝牙扩展需要重新扫描），请点击“选择并连接打印机”。")),
+          15000
+        )
+      ),
+    ]);
+    const res = JSON.parse(rawRes);
     if (!res.ok) {
       const msg = res.error || "连接失败";
       setNotice(msg, true);
