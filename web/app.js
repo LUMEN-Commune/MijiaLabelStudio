@@ -157,8 +157,6 @@ function syncUiFromState() {
 
   $("btnDelBlock").disabled = state.text_blocks.length <= 1;
   $("btnUniformFont").disabled = state.text_blocks.length <= 1;
-  $("btnSpaceH").disabled = state.text_blocks.length <= 1;
-  $("btnSpaceV").disabled = state.text_blocks.length <= 1;
 }
 
 function updateFontList(families) {
@@ -655,9 +653,29 @@ function bindEvents() {
     scheduleRender(true);
   };
 
+  const arrangeBlocks = (horizontal) => {
+    const count = state.text_blocks.length;
+    const m = state.margin_dots;
+    const gap = 4;
+    const total = (horizontal ? state.length_mm * 8 : 96) - 2 * m;
+    const cell = Math.floor((total - gap * (count - 1)) / count);
+    if (cell < 8) {
+      setNotice("这个方向放不下所有文字块，请增加标签长度或减少文字块。", true);
+      return;
+    }
+    state.text_blocks.forEach((b, idx) => {
+      b.x_dots = horizontal ? m + idx * (cell + gap) : m;
+      b.y_dots = horizontal ? m : m + idx * (cell + gap);
+      b.width_dots = horizontal ? cell : state.length_mm * 8 - 2 * m;
+      b.height_dots = horizontal ? 96 - 2 * m : cell;
+    });
+    syncUiFromState();
+    scheduleRender(true);
+  };
+
   $("btnUniformFont").addEventListener("click", () => runLayout("uniform"));
-  $("btnSpaceH").addEventListener("click", () => runLayout("space_h", 4));
-  $("btnSpaceV").addEventListener("click", () => runLayout("space_v", 4));
+  $("btnSpaceH").addEventListener("click", () => arrangeBlocks(true));
+  $("btnSpaceV").addEventListener("click", () => arrangeBlocks(false));
 
   $("qrData").addEventListener("input", (e) => {
     state.qr_data = e.target.value;
