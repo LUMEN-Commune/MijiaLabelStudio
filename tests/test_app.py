@@ -417,3 +417,25 @@ def test_malformed_gap_cannot_replace_label(window, tmp_path):
     with pytest.raises(ValueError, match="间距"):
         window.read_template(template)
     assert window.spec() == before
+
+
+def test_qr_caption_multiline_drag_and_reset(window):
+    window.apply_spec(LabelSpec(mode="qr", length_mm=50, qr_data="abc", qr_caption="第一行\n第二行"))
+    assert window.qr_caption.toPlainText() == "第一行\n第二行"
+    assert window.preview.interactive
+    assert len(window.preview.blocks) == 1
+    assert not window.reset_qr_caption_button.isEnabled()
+
+    ox, oy, _, _ = window.preview.blocks[0]
+    before_raster = window.last_result.raster
+    window.move_text_block(0, ox + 16, max(0, oy - 6))
+    assert window.spec().qr_caption_x_dots == ox + 16
+    assert window.spec().qr_caption_y_dots == max(0, oy - 6)
+    assert window.last_result.raster != before_raster
+    assert window.reset_qr_caption_button.isEnabled()
+
+    window.reset_qr_caption_position()
+    assert window.spec().qr_caption_x_dots == -1
+    assert window.spec().qr_caption_y_dots == -1
+    assert window.last_result.raster == before_raster
+    assert not window.reset_qr_caption_button.isEnabled()

@@ -61,6 +61,8 @@ class LabelSpec:
     margin_dots: int = 6
     qr_data: str = "https://mi.com"
     qr_caption: str = ""
+    qr_caption_x_dots: int = -1
+    qr_caption_y_dots: int = -1
     image_path: str = ""
     threshold: int = 160
     dither: bool = False
@@ -109,6 +111,8 @@ def _validate(spec: LabelSpec) -> None:
     _plain_int(spec.font_px, "font_px", 8, 72)
     _plain_int(spec.margin_dots, "margin_dots", 0, 16)
     _plain_int(spec.threshold, "threshold", 0, 255)
+    _plain_int(spec.qr_caption_x_dots, "qr_caption_x_dots", -1, 150 * DOTS_PER_MM)
+    _plain_int(spec.qr_caption_y_dots, "qr_caption_y_dots", -1, PRINT_WIDTH_DOTS)
     _plain_bool(spec.bold, "bold")
     _plain_bool(spec.autofit, "autofit")
     _plain_bool(spec.dither, "dither")
@@ -419,7 +423,9 @@ def _qr_matrix(data: str) -> list[list[bool]]:
     return qr.get_matrix()
 
 
-def _render_qr(spec: LabelSpec, canvas: Image.Image, warnings: list[str]) -> int:
+def _render_qr(
+    spec: LabelSpec, canvas: Image.Image, warnings: list[str]
+) -> tuple[int, tuple[int, int, int, int] | None]:
     matrix = _qr_matrix(spec.qr_data)
     modules = len(matrix)
     m = spec.margin_dots
@@ -462,17 +468,45 @@ def _render_qr(spec: LabelSpec, canvas: Image.Image, warnings: list[str]) -> int
                 )
 
     effective = 0
-    if spec.qr_caption:
+    caption_bounds: tuple[int, int, int, int] | None = None
+    if spec.qr_caption and caption_fit is not None:
+        font, lines, glyph_boxes, row_heights, text_w, text_h = caption_fit
         caption_left = x0 + qr_size + gap
-        effective = _draw_fitted_text(
+        box_w = max(8, min(caption_width, text_w))
+        box_h = max(8, min(avail_h, text_h))
+        if spec.align == "left":
+            default_x = caption_left
+        elif spec.align == "right":
+            default_x = m + avail_w - box_w
+        else:
+            default_x = caption_left + (caption_width - box_w) // 2
+        default_y = m + (avail_h - box_h) // 2
+        cx = (
+            max(0, min(canvas.width - box_w, spec.qr_caption_x_dots))
+            if spec.qr_caption_x_dots >= 0
+            else default_x
+        )
+        cy = (
+            max(0, min(canvas.height - box_h, spec.qr_caption_y_dots))
+            if spec.qr_caption_y_dots >= 0
+            else default_y
+        )
+        _draw_text_layout(
             canvas,
             spec,
-            spec.qr_caption,
-            (caption_left, m, m + avail_w, m + avail_h),
+            (cx, cy, cx + box_w, cy + box_h),
+            font,
+            lines,
+            glyph_boxes,
+            row_heights,
+            text_h,
+            font.size,
         )
+        effective = font.size
+        caption_bounds = (cx, cy, box_w, box_h)
         if effective < spec.font_px:
             warnings.append(f"说明字号已从 {spec.font_px}px 自动缩小为 {effective}px")
-    return effective
+    return effective, caption_bounds
 
 
 def _safe_image_path(raw: str) -> Path:
@@ -572,7 +606,10 @@ def render_label(spec: LabelSpec) -> RenderResult:
         else:
             effective_font_px = _render_text(spec, canvas, warnings)
     elif spec.mode == "qr":
-        effective_font_px = _render_qr(spec, canvas, warnings)
+        effective_font_px, caption_bounds = _render_qr(spec, canvas, warnings)
+        if caption_bounds is not None:
+            block_bounds = [caption_bounds]
+            block_font_sizes = [effective_font_px]
     else:
         _render_image(spec, canvas)
     return RenderResult(
