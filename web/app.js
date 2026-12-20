@@ -1,6 +1,50 @@
 const SERVICE_UUID = "0000fe95-0000-1000-8000-00805f9b34fb";
 const DRAFT_KEY = "mijia_label_studio_web_draft_v1";
 const LAST_DEVICE_KEY = "mijia_label_studio_web_last_device_v1";
+const TEMPLATES_KEY = "mijia_label_studio_web_templates_v1";
+
+const DEFAULT_QUICK_TEMPLATES = [
+  {
+    id: "builtin-mijia",
+    name: "米家标签",
+    spec: {
+      mode: "text",
+      length_mm: 40,
+      margin_dots: 6,
+      text_blocks: [
+        { text: "米家标签\n让收纳更有序", x_dots: 6, y_dots: 6, width_dots: 308, height_dots: 84, font_family: "微软雅黑", font_px: 32, bold: true, align: "center", valign: "center", autofit: true },
+      ],
+    },
+  },
+  {
+    id: "builtin-box",
+    name: "收纳盒",
+    spec: {
+      mode: "text",
+      length_mm: 45,
+      margin_dots: 6,
+      text_blocks: [
+        { text: "收纳箱 #01\n充电线 / 适配器", x_dots: 6, y_dots: 6, width_dots: 348, height_dots: 84, font_family: "微软雅黑", font_px: 32, bold: true, align: "center", valign: "center", autofit: true },
+      ],
+    },
+  },
+  {
+    id: "builtin-cable",
+    name: "线缆标签",
+    spec: {
+      mode: "text",
+      length_mm: 35,
+      margin_dots: 6,
+      text_blocks: [
+        { text: "路由器电源 12V", x_dots: 6, y_dots: 6, width_dots: 268, height_dots: 84, font_family: "微软雅黑", font_px: 32, bold: true, align: "center", valign: "center", autofit: true },
+      ],
+    },
+  },
+];
+
+let quickTemplates = [];
+let managingTemplates = false;
+let layerDragState = null;
 
 // Compact CJK fallback fonts on jsDelivr (TTF/OTF supported by Pillow FreeType).
 const DEFAULT_FONT_URLS = [
@@ -41,6 +85,7 @@ const state = {
   qr_caption: "",
   image_path: "",
   image_name: "",
+  image_data: "",
   threshold: 160,
   dither: false,
   smooth: true,
@@ -62,6 +107,57 @@ function setPill(id, text, cls = "") {
   el.className = "pill" + (cls ? ` ${cls}` : "");
 }
 
+function dataUrlToBytes(dataUrl) {
+  const b64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+function createCompactImageDataUrl(file, maxEdge = 384) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        URL.revokeObjectURL(url);
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w > maxEdge || h > maxEdge) {
+          const ratio = Math.min(maxEdge / w, maxEdge / h);
+          w = Math.max(1, Math.round(w * ratio));
+          h = Math.max(1, Math.round(h * ratio));
+        }
+        const off = document.createElement("canvas");
+        off.width = w;
+        off.height = h;
+        const octx = off.getContext("2d");
+        octx.drawImage(img, 0, 0, w, h);
+        resolve(off.toDataURL("image/png"));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("图片解码失败"));
+    };
+    img.src = url;
+  });
+}
+
+function hydrateStateImage() {
+  if (!bridge || !state.image_data) return;
+  try {
+    const bytes = dataUrlToBytes(state.image_data);
+    const fname = (state.image_name || "embedded.png").replace(/\.[^.]+$/, ".png");
+    state.image_path = bridge.register_image(fname, bytes);
+  } catch (_) {
+    state.image_path = "";
+  }
+}
+
 function saveDraft() {
   try {
     const copy = { ...state, image_path: "" };
@@ -75,10 +171,174 @@ function loadDraft() {
     if (!raw) return;
     const saved = JSON.parse(raw);
     if (saved && Array.isArray(saved.text_blocks) && saved.text_blocks.length > 0) {
-      Object.assign(state, saved, { image_path: "", image_name: "" });
+      Object.assign(state, saved, { image_path: "" });
       state.active_block = Math.min(state.active_block || 0, state.text_blocks.length - 1);
     }
   } catch (_) {}
+}
+
+function saveQuickTemplates() {
+  try {
+    localStorage.setItem(TEMPLATES_KEY, JSON.stringify(quickTemplates));
+  } catch (_) {}
+}
+
+function loadQuickTemplates() {
+  try {
+    const raw = localStorage.getItem(TEMPLATES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        quickTemplates = parsed;
+        return;
+      }
+    }
+  } catch (_) {}
+  quickTemplates = DEFAULT_QUICK_TEMPLATES.map((t) => JSON.parse(JSON.stringify(t)));
+}
+
+async function applyTemplateSpec(sp, rawData = null) {
+  state.mode = sp.mode || "text";
+  state.length_mm = sp.length_mm || 40;
+  state.margin_dots = sp.margin_dots ?? 6;
+  state.qr_data = sp.qr_data || "";
+  state.qr_caption = sp.qr_caption || "";
+  state.threshold = sp.threshold ?? 160;
+  state.dither = Boolean(sp.dither);
+  const embeddedImg =
+    sp.image_data ||
+    (rawData && typeof rawData.image_png === "string" && rawData.image_png
+      ? `data:image/png;base64,${rawData.image_png}`
+      : "");
+  state.image_data = embeddedImg;
+  state.image_name = sp.image_name || (embeddedImg ? "模板图片.png" : "");
+  state.image_path = "";
+  if (Array.isArray(sp.text_blocks) && sp.text_blocks.length > 0) {
+    state.text_blocks = sp.text_blocks.map((b) => ({ ...b }));
+  } else {
+    const m = state.margin_dots;
+    state.text_blocks = [
+      {
+        text: sp.text || "",
+        x_dots: m,
+        y_dots: m,
+        width_dots: state.length_mm * 8 - 2 * m,
+        height_dots: 96 - 2 * m,
+        font_family: sp.font_family || "微软雅黑",
+        font_px: sp.font_px || 32,
+        bold: sp.bold ?? true,
+        align: sp.align || "center",
+        autofit: sp.autofit ?? true,
+        valign: "center",
+      },
+    ];
+  }
+  state.active_block = 0;
+  clampBlocks();
+  hydrateStateImage();
+  syncUiFromState();
+  await restoreMissingLocalFonts();
+  syncUiFromState();
+  scheduleRender(true);
+}
+
+function addQuickTemplate(name, spec) {
+  const cleanName = (name || "").trim() || "自定义模板";
+  const cleanSpec = {
+    ...spec,
+    image_path: "",
+    image_data: state.image_data || "",
+    image_name: state.image_name || "",
+  };
+  const existingIdx = quickTemplates.findIndex((t) => t.name === cleanName);
+  const entry = {
+    id: `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    spec: cleanSpec,
+  };
+  if (existingIdx >= 0) {
+    quickTemplates[existingIdx] = entry;
+  } else {
+    quickTemplates.push(entry);
+  }
+  saveQuickTemplates();
+  renderQuickTemplates();
+}
+
+function renderQuickTemplates() {
+  const container = $("quickTemplates");
+  const manageBtn = $("btnManageTemplates");
+  if (!container || !manageBtn) return;
+  container.classList.toggle("managing", managingTemplates);
+  manageBtn.textContent = managingTemplates ? "完成" : "管理";
+  manageBtn.classList.toggle("active", managingTemplates);
+
+  container.innerHTML = "";
+  if (quickTemplates.length === 0) {
+    const empty = document.createElement("span");
+    empty.className = "hint";
+    empty.textContent = "暂无快捷模板，可点击“保存模板”添加。";
+    container.appendChild(empty);
+    return;
+  }
+
+  quickTemplates.forEach((tpl, idx) => {
+    const wrap = document.createElement("div");
+    wrap.className = "tpl-item";
+
+    const btn = document.createElement("button");
+    btn.className = "btn chip tpl-btn";
+    btn.textContent = tpl.name;
+    btn.title = managingTemplates ? "点击右上角 × 删除，左下角 ↓ 导出" : `载入模板：${tpl.name}`;
+    btn.addEventListener("click", () => {
+      if (managingTemplates) return;
+      applyTemplateSpec(tpl.spec);
+      setNotice(`已载入快捷模板：${tpl.name}`);
+    });
+
+    const del = document.createElement("button");
+    del.className = "tpl-del";
+    del.type = "button";
+    del.textContent = "×";
+    del.title = `删除模板：${tpl.name}`;
+    del.addEventListener("click", (e) => {
+      e.stopPropagation();
+      quickTemplates.splice(idx, 1);
+      saveQuickTemplates();
+      renderQuickTemplates();
+    });
+
+    const exp = document.createElement("button");
+    exp.className = "tpl-export";
+    exp.type = "button";
+    exp.textContent = "↓";
+    exp.title = `导出模板：${tpl.name}`;
+    exp.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const specCopy = { ...tpl.spec, image_path: "" };
+      const payload = {
+        format: "mijia-label-studio",
+        version: 3,
+        spec: specCopy,
+        gap_dots: 4,
+      };
+      if (tpl.spec.image_data) {
+        payload.image_png = tpl.spec.image_data.includes(",")
+          ? tpl.spec.image_data.split(",")[1]
+          : tpl.spec.image_data;
+      }
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      const safeName = (tpl.name || "label").replace(/[\\/:*?"<>|]/g, "_");
+      a.download = `${safeName}.mlabel`;
+      a.click();
+      setNotice(`已导出模板：${safeName}.mlabel`);
+    });
+
+    wrap.append(btn, del, exp);
+    container.appendChild(wrap);
+  });
 }
 
 function currentBlock() {
@@ -106,6 +366,108 @@ function buildSpec() {
   };
 }
 
+function formatLayerLabel(blk, idx) {
+  const preview = ((blk.text || "").split("\n")[0] || "空白").slice(0, 12);
+  return `文字块 ${idx + 1} · ${preview}`;
+}
+
+function closeLayerMenu() {
+  $("layerMenu")?.classList.add("hidden");
+}
+
+function positionLayerMenu() {
+  const menu = $("layerMenu");
+  const trigger = $("layerTrigger");
+  if (!menu || !trigger || menu.classList.contains("hidden")) return;
+
+  const rect = trigger.getBoundingClientRect();
+  const vh = window.innerHeight;
+  const vw = window.innerWidth;
+  const pad = 8;
+  const gap = 4;
+  const maxMenuH = 300;
+
+  menu.style.maxHeight = `${maxMenuH}px`;
+  menu.style.top = "";
+  menu.style.bottom = "";
+  const naturalH = Math.min(maxMenuH, menu.scrollHeight || maxMenuH);
+  const menuW = Math.max(250, Math.min(320, vw - pad * 2, menu.offsetWidth || 260));
+
+  const spaceBelow = vh - rect.bottom - pad - gap;
+  const spaceAbove = rect.top - pad - gap;
+  const openAbove = spaceBelow < naturalH && spaceAbove > spaceBelow;
+
+  if (openAbove) {
+    menu.classList.add("drop-up");
+    menu.style.top = "auto";
+    menu.style.bottom = `${Math.max(pad, vh - rect.top + gap)}px`;
+    menu.style.maxHeight = `${Math.max(120, Math.min(maxMenuH, spaceAbove))}px`;
+  } else {
+    menu.classList.remove("drop-up");
+    menu.style.bottom = "auto";
+    menu.style.top = `${Math.min(vh - 120 - pad, rect.bottom + gap)}px`;
+    menu.style.maxHeight = `${Math.max(120, Math.min(maxMenuH, spaceBelow))}px`;
+  }
+
+  const left = Math.max(pad, Math.min(rect.left, vw - menuW - pad));
+  menu.style.left = `${left}px`;
+}
+
+function renderLayerDropdown() {
+  const list = $("layerList");
+  const triggerText = $("layerTriggerText");
+  if (!list || !triggerText) return;
+
+  const activeBlk = currentBlock();
+  triggerText.textContent = activeBlk ? formatLayerLabel(activeBlk, state.active_block) : "无元素";
+
+  list.innerHTML = "";
+  state.text_blocks.forEach((blk, idx) => {
+    const item = document.createElement("div");
+    item.className = "layer-item" + (idx === state.active_block ? " active" : "");
+    item.dataset.idx = String(idx);
+
+    const handle = document.createElement("span");
+    handle.className = "layer-handle";
+    handle.textContent = "⋮⋮";
+    handle.title = "拖动调整图层顺序";
+    handle.addEventListener("pointerdown", (e) => {
+      if (state.text_blocks.length <= 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      list.setPointerCapture(e.pointerId);
+      const curIdx = [...list.children].indexOf(item);
+      layerDragState = {
+        idx: curIdx,
+        item,
+        pointerId: e.pointerId,
+        anchorY: e.clientY,
+      };
+      item.classList.add("dragging");
+      item.style.transform = "translateY(0px) scale(1.01)";
+    });
+
+    const label = document.createElement("span");
+    label.className = "layer-label";
+    label.textContent = formatLayerLabel(blk, idx);
+
+    item.addEventListener("click", () => {
+      if (layerDragState) return;
+      const curIdx = [...list.children].indexOf(item);
+      if (curIdx >= 0 && curIdx < state.text_blocks.length) {
+        state.active_block = curIdx;
+        closeLayerMenu();
+        syncUiFromState();
+        drawCanvas();
+      }
+    });
+
+    item.append(handle, label);
+    list.appendChild(item);
+  });
+  positionLayerMenu();
+}
+
 function syncUiFromState() {
   $("lengthMm").value = state.length_mm;
   $("marginDots").value = state.margin_dots;
@@ -124,16 +486,7 @@ function syncUiFromState() {
     panel.classList.toggle("active", panel.id === `panel-${state.mode}`);
   });
 
-  const sel = $("blockSelector");
-  sel.innerHTML = "";
-  state.text_blocks.forEach((blk, idx) => {
-    const opt = document.createElement("option");
-    opt.value = String(idx);
-    const preview = (blk.text.split("\n")[0] || "空白").slice(0, 12);
-    opt.textContent = `文字块 ${idx + 1} · ${preview}`;
-    sel.appendChild(opt);
-  });
-  sel.value = String(state.active_block);
+  renderLayerDropdown();
 
   const b = currentBlock();
   $("textInput").value = b.text;
@@ -148,7 +501,13 @@ function syncUiFromState() {
   $("blockH").value = b.height_dots;
 
   const fontSel = $("fontFamily");
-  if ([...fontSel.options].some((o) => o.value === b.font_family)) {
+  if (b.font_family) {
+    if (![...fontSel.options].some((o) => o.value === b.font_family)) {
+      const opt = document.createElement("option");
+      opt.value = b.font_family;
+      opt.textContent = b.font_family;
+      fontSel.appendChild(opt);
+    }
     fontSel.value = b.font_family;
   } else if (fontSel.options.length > 0) {
     b.font_family = fontSel.options[0].value;
@@ -440,40 +799,72 @@ async function loadDefaultCdnFont() {
   return false;
 }
 
-async function loadLocalFontsViaApi() {
+async function loadLocalFontsViaApi(silent = false) {
   if (typeof window.queryLocalFonts !== "function") {
-    setNotice("当前浏览器不支持 Local Font Access API，请使用“上传本地字体”按钮。", true);
-    return;
+    if (!silent) {
+      setNotice("当前浏览器不支持 Local Font Access API，请使用“上传本地字体”按钮。", true);
+    }
+    return false;
   }
   try {
-    setNotice("正在请求本机字体权限…");
+    if (!silent) setNotice("正在请求本机字体权限…");
     const fonts = await window.queryLocalFonts();
     const seen = new Map();
     for (const f of fonts) {
       if (!seen.has(f.family)) seen.set(f.family, f);
     }
     const families = [...seen.keys()].sort((a, b) => a.localeCompare(b));
-    // Store lazy loaders so we only read font bytes when selected.
     window._localFontHandles = seen;
     const existing = JSON.parse(bridge.list_fonts());
     const merged = [...new Set([...existing, ...families])];
     updateFontList(merged);
     setPill("fontStatus", `已发现 ${families.length} 个本机字体`, "ready");
-    setNotice(`已读取 ${families.length} 个本机字体，可在字体下拉框中直接选择。`);
+    if (!silent) {
+      setNotice(`已读取 ${families.length} 个本机字体，可在字体下拉框中直接选择。`);
+    }
+    return true;
   } catch (err) {
-    setNotice(`读取本机字体失败：${err.message || err}`, true);
+    if (!silent) {
+      setNotice(`读取本机字体失败：${err.message || err}`, true);
+    }
+    return false;
   }
 }
 
 async function ensureFontLoaded(family) {
+  if (!bridge || !family) return false;
   const existing = JSON.parse(bridge.list_fonts());
-  if (existing.includes(family)) return;
+  if (existing.includes(family)) return true;
   if (window._localFontHandles && window._localFontHandles.has(family)) {
     const handle = window._localFontHandles.get(family);
     const blob = await handle.blob();
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const safe = `${family.replace(/[^a-zA-Z0-9_\u4e00-\u9fff]/g, "_")}.ttf`;
     bridge.register_font(family, safe, bytes, false, false);
+    return true;
+  }
+  return false;
+}
+
+async function restoreMissingLocalFonts() {
+  if (!bridge) return;
+  const existing = new Set(JSON.parse(bridge.list_fonts()));
+  const missing = [
+    ...new Set(
+      state.text_blocks
+        .filter((b) => b.font_family && !existing.has(b.font_family))
+        .map((b) => b.font_family)
+    ),
+  ];
+  if (missing.length === 0) return;
+  if (!window._localFontHandles && typeof window.queryLocalFonts === "function") {
+    await loadLocalFontsViaApi(true);
+  }
+  if (!window._localFontHandles) return;
+  for (const fam of missing) {
+    try {
+      await ensureFontLoaded(fam);
+    } catch (_) {}
   }
 }
 
@@ -525,6 +916,29 @@ async function connectBleDevice(device) {
 // --- UI Event Wiring ---
 
 function bindEvents() {
+  document.querySelectorAll('input[type="number"]').forEach((input) => {
+    input.addEventListener(
+      "wheel",
+      (e) => {
+        if (input.disabled || input.readOnly || e.deltaY === 0) return;
+        e.preventDefault();
+        const step = parseFloat(input.step) || 1;
+        const mult = e.shiftKey ? 5 : 1;
+        const dir = e.deltaY < 0 ? 1 : -1;
+        const current = parseFloat(input.value);
+        let next = (Number.isNaN(current) ? 0 : current) + dir * step * mult;
+        if (input.min !== "") next = Math.max(parseFloat(input.min), next);
+        if (input.max !== "") next = Math.min(parseFloat(input.max), next);
+        if (Number.isInteger(step)) next = Math.round(next);
+        if (String(next) !== input.value) {
+          input.value = String(next);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      },
+      { passive: false }
+    );
+  });
+
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.mode = btn.dataset.mode;
@@ -551,11 +965,124 @@ function bindEvents() {
     scheduleRender(true);
   });
 
-  $("blockSelector").addEventListener("change", (e) => {
-    state.active_block = parseInt(e.target.value, 10) || 0;
-    syncUiFromState();
-    drawCanvas();
+  $("layerTrigger").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const menu = $("layerMenu");
+    const willOpen = menu.classList.contains("hidden");
+    menu.classList.toggle("hidden", !willOpen);
+    if (willOpen) {
+      positionLayerMenu();
+    }
   });
+
+  window.addEventListener("resize", positionLayerMenu);
+  window.addEventListener(
+    "scroll",
+    (e) => {
+      if (e.target !== $("layerList")) positionLayerMenu();
+    },
+    true
+  );
+
+  document.addEventListener("click", (e) => {
+    const dd = $("layerDropdown");
+    if (dd && !dd.contains(e.target)) {
+      closeLayerMenu();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeLayerMenu();
+  });
+
+  const layerList = $("layerList");
+  layerList.addEventListener("pointermove", (e) => {
+    if (!layerDragState) return;
+    const draggedEl = layerDragState.item;
+    const dy = e.clientY - layerDragState.anchorY;
+    draggedEl.style.transform = `translateY(${dy}px) scale(1.01)`;
+
+    const children = [...layerList.children];
+    let targetIdx = layerDragState.idx;
+    for (let i = 0; i < children.length; i++) {
+      if (children[i] === draggedEl) continue;
+      const rect = children[i].getBoundingClientRect();
+      const mid = rect.top + rect.height / 2;
+      if (i < layerDragState.idx && e.clientY < mid) {
+        targetIdx = i;
+        break;
+      }
+      if (i > layerDragState.idx && e.clientY > mid) {
+        targetIdx = i;
+      }
+    }
+    if (targetIdx === layerDragState.idx) return;
+
+    const beforeRects = new Map();
+    children.forEach((el) => {
+      beforeRects.set(el, el.getBoundingClientRect().top);
+    });
+    const draggedBeforeTop = draggedEl.getBoundingClientRect().top - dy;
+
+    const activeRef = state.text_blocks[state.active_block];
+    const [moved] = state.text_blocks.splice(layerDragState.idx, 1);
+    state.text_blocks.splice(targetIdx, 0, moved);
+    state.active_block = Math.max(0, state.text_blocks.indexOf(activeRef));
+
+    if (targetIdx > layerDragState.idx) {
+      layerList.insertBefore(draggedEl, children[targetIdx].nextSibling);
+    } else {
+      layerList.insertBefore(draggedEl, children[targetIdx]);
+    }
+    layerDragState.idx = targetIdx;
+
+    const draggedAfterTop = draggedEl.getBoundingClientRect().top - dy;
+    layerDragState.anchorY += draggedAfterTop - draggedBeforeTop;
+    const newDy = e.clientY - layerDragState.anchorY;
+    draggedEl.style.transform = `translateY(${newDy}px) scale(1.01)`;
+
+    [...layerList.children].forEach((el, i) => {
+      el.dataset.idx = String(i);
+      el.classList.toggle("active", i === state.active_block);
+      const lbl = el.querySelector(".layer-label");
+      if (lbl && state.text_blocks[i]) {
+        lbl.textContent = formatLayerLabel(state.text_blocks[i], i);
+      }
+      if (el === draggedEl) return;
+      const prevTop = beforeRects.get(el);
+      const nextTop = el.getBoundingClientRect().top;
+      const delta = prevTop - nextTop;
+      if (delta !== 0) {
+        el.style.transition = "none";
+        el.style.transform = `translateY(${delta}px)`;
+        el.offsetHeight;
+        el.style.transition = "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+        el.style.transform = "translateY(0px)";
+      }
+    });
+
+    const activeBlk = currentBlock();
+    if (activeBlk) {
+      $("layerTriggerText").textContent = formatLayerLabel(activeBlk, state.active_block);
+    }
+    scheduleRender(true);
+  });
+
+  const endLayerDrag = () => {
+    if (!layerDragState) return;
+    const draggedEl = layerDragState.item;
+    layerDragState = null;
+    draggedEl.style.transition = "transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+    draggedEl.style.transform = "translateY(0px) scale(1)";
+    setTimeout(() => {
+      draggedEl.classList.remove("dragging");
+      draggedEl.style.transition = "";
+      draggedEl.style.transform = "";
+      syncUiFromState();
+    }, 155);
+  };
+  layerList.addEventListener("pointerup", endLayerDrag);
+  layerList.addEventListener("pointercancel", endLayerDrag);
 
   $("textInput").addEventListener("input", (e) => {
     currentBlock().text = e.target.value;
@@ -699,16 +1226,25 @@ function bindEvents() {
   $("imageFileInput").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file || !bridge) return;
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    state.image_path = bridge.register_image(file.name, bytes);
-    state.image_name = file.name;
-    syncUiFromState();
-    scheduleRender(true);
+    try {
+      const compactUrl = await createCompactImageDataUrl(file, 384);
+      const bytes = dataUrlToBytes(compactUrl);
+      state.image_data = compactUrl;
+      state.image_name = file.name;
+      state.image_path = bridge.register_image(file.name.replace(/\.[^.]+$/, ".png"), bytes);
+      syncUiFromState();
+      scheduleRender(true);
+    } catch (err) {
+      setNotice(`图片读取失败：${err.message || err}`, true);
+    } finally {
+      e.target.value = "";
+    }
   });
 
   $("btnClearImage").addEventListener("click", () => {
     state.image_path = "";
     state.image_name = "";
+    state.image_data = "";
     syncUiFromState();
     scheduleRender(true);
   });
@@ -724,28 +1260,12 @@ function bindEvents() {
     scheduleRender(true);
   });
 
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.mode = "text";
-      state.length_mm = parseInt(btn.dataset.len, 10) || 40;
-      const m = state.margin_dots;
-      state.text_blocks = [
-        {
-          ...currentBlock(),
-          text: btn.dataset.text,
-          x_dots: m,
-          y_dots: m,
-          width_dots: state.length_mm * 8 - 2 * m,
-          height_dots: 96 - 2 * m,
-        },
-      ];
-      state.active_block = 0;
-      syncUiFromState();
-      scheduleRender(true);
-    });
+  $("btnManageTemplates").addEventListener("click", () => {
+    managingTemplates = !managingTemplates;
+    renderQuickTemplates();
   });
 
-  $("btnLocalFonts").addEventListener("click", loadLocalFontsViaApi);
+  $("btnLocalFonts").addEventListener("click", () => loadLocalFontsViaApi(false));
   $("btnUploadFont").addEventListener("click", () => $("fontFileInput").click());
   $("fontFileInput").addEventListener("change", async (e) => {
     if (!bridge) return;
@@ -770,17 +1290,19 @@ function bindEvents() {
   });
 
   $("btnSaveTpl").addEventListener("click", () => {
-    const payload = {
-      format: "mijia-label-studio",
-      version: 3,
-      spec: buildSpec(),
-      gap_dots: 4,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "label.mlabel";
-    a.click();
+    const first = state.text_blocks[0];
+    const suggested =
+      state.mode === "text"
+        ? ((first?.text || "").split("\n")[0] || "").trim().slice(0, 12) || "自定义模板"
+        : state.mode === "qr"
+        ? "二维码标签"
+        : "图片标签";
+    const name = window.prompt("保存到快捷模板，请输入模板名称：", suggested);
+    if (name === null) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    addQuickTemplate(trimmed, buildSpec());
+    setNotice(`已保存到快捷模板：${trimmed}`);
   });
 
   $("btnLoadTpl").addEventListener("click", () => $("tplFileInput").click());
@@ -790,40 +1312,14 @@ function bindEvents() {
     try {
       const data = JSON.parse(await file.text());
       const sp = data.spec || data;
-      state.mode = sp.mode || "text";
-      state.length_mm = sp.length_mm || 40;
-      state.margin_dots = sp.margin_dots ?? 6;
-      state.qr_data = sp.qr_data || "";
-      state.qr_caption = sp.qr_caption || "";
-      state.threshold = sp.threshold ?? 160;
-      state.dither = Boolean(sp.dither);
-      if (Array.isArray(sp.text_blocks) && sp.text_blocks.length > 0) {
-        state.text_blocks = sp.text_blocks;
-      } else {
-        const m = state.margin_dots;
-        state.text_blocks = [
-          {
-            text: sp.text || "",
-            x_dots: m,
-            y_dots: m,
-            width_dots: state.length_mm * 8 - 2 * m,
-            height_dots: 96 - 2 * m,
-            font_family: sp.font_family || "微软雅黑",
-            font_px: sp.font_px || 32,
-            bold: sp.bold ?? true,
-            align: sp.align || "center",
-            autofit: sp.autofit ?? true,
-            valign: "center",
-          },
-        ];
-      }
-      state.active_block = 0;
-      clampBlocks();
-      syncUiFromState();
-      scheduleRender(true);
-      setNotice(`已载入模板：${file.name}`);
+      await applyTemplateSpec(sp, data);
+      const tplName = file.name.replace(/\.(mlabel|json)$/i, "").trim() || "导入模板";
+      addQuickTemplate(tplName, buildSpec());
+      setNotice(`已导入并保存到快捷模板：${tplName}`);
     } catch (err) {
       setNotice(`模板解析失败：${err.message || err}`, true);
+    } finally {
+      e.target.value = "";
     }
   });
 
@@ -905,7 +1401,9 @@ function bindEvents() {
 
 async function boot() {
   loadDraft();
+  loadQuickTemplates();
   bindEvents();
+  renderQuickTemplates();
   syncUiFromState();
 
   if (!navigator.bluetooth) {
@@ -953,6 +1451,8 @@ await micropip.install("qrcode")
     setPill("runtimeStatus", "Pyodide 就绪", "ready");
 
     await loadDefaultCdnFont();
+    hydrateStateImage();
+    await restoreMissingLocalFonts();
     await initRememberedDevice();
     syncUiFromState();
     doRender();
