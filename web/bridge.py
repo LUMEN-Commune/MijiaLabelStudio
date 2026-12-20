@@ -6,6 +6,7 @@ directly inside the browser without modifying the desktop codebase.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from dataclasses import asdict
 import io

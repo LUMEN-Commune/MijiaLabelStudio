@@ -497,17 +497,25 @@ async function connectBleDevice(device) {
   try {
     const res = JSON.parse(await bridge.ble_connect(device));
     if (!res.ok) {
-      setNotice(res.error || "连接失败", true);
+      const msg = res.error || "连接失败";
+      setNotice(msg, true);
+      $("bleHint").textContent = msg;
+      $("bleHint").className = "hint error";
     } else {
       savedBleDevice = device;
       try {
         localStorage.setItem(LAST_DEVICE_KEY, device.id || "");
       } catch (_) {}
       handleBleState(res.state);
+      $("bleHint").textContent = "已连接，可随时点击下方打印标签。";
+      $("bleHint").className = "hint";
       setNotice("连接成功！确认预览后点击“打印标签”。");
     }
   } catch (err) {
-    setNotice(`蓝牙连接异常：${err.message || err}`, true);
+    const msg = `蓝牙连接异常：${err.message || err}`;
+    setNotice(msg, true);
+    $("bleHint").textContent = msg;
+    $("bleHint").className = "hint error";
   } finally {
     bleBusy = false;
     updateBleButtons();
@@ -826,7 +834,13 @@ function bindEvents() {
     }
     try {
       const device = await navigator.bluetooth.requestDevice({
-        acceptAllDevices: true,
+        filters: [
+          { namePrefix: "xiaomi.printer" },
+          { namePrefix: "MJBQDYJ" },
+          { namePrefix: "Mijia" },
+          { namePrefix: "米家" },
+          { services: [SERVICE_UUID] },
+        ],
         optionalServices: [SERVICE_UUID],
       });
       await connectBleDevice(device);
