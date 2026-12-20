@@ -44,6 +44,7 @@ const state = {
   threshold: 160,
   dither: false,
   smooth: true,
+  vertical: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -85,6 +86,11 @@ function currentBlock() {
   return state.text_blocks[state.active_block] || state.text_blocks[0];
 }
 
+function canvasSize() {
+  const len = state.length_mm * 8;
+  return state.vertical ? { w: 96, h: len } : { w: len, h: 96 };
+}
+
 function buildSpec() {
   const b = currentBlock();
   return {
@@ -103,6 +109,7 @@ function buildSpec() {
     threshold: state.threshold,
     dither: state.dither,
     text_blocks: state.text_blocks,
+    vertical: Boolean(state.vertical),
   };
 }
 
@@ -116,6 +123,17 @@ function syncUiFromState() {
   $("thresholdVal").textContent = String(state.threshold);
   $("ditherCheck").checked = state.dither;
   $("imageName").textContent = state.image_name || "支持 PNG / JPG / BMP / WebP";
+
+  const rotBtn = $("btnRotateCanvas");
+  rotBtn.textContent = state.vertical ? "↻ 竖排打印" : "↻ 横排打印";
+  rotBtn.classList.toggle("active", Boolean(state.vertical));
+  canvas.classList.toggle("vertical", Boolean(state.vertical));
+
+  const { w: cw, h: ch } = canvasSize();
+  $("blockX").max = String(cw);
+  $("blockY").max = String(ch);
+  $("blockW").max = String(cw);
+  $("blockH").max = String(ch);
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === state.mode);
@@ -216,8 +234,7 @@ function getLabelRect() {
     canvas.width = Math.round(cw * dpr);
     canvas.height = Math.round(ch * dpr);
   }
-  const dotsW = state.length_mm * 8;
-  const dotsH = 96;
+  const { w: dotsW, h: dotsH } = canvasSize();
   const scale = Math.max(0.1, Math.min((cw - 48) / dotsW, (ch - 44) / dotsH, 3.0));
   const w = dotsW * scale;
   const h = dotsH * scale;
@@ -313,7 +330,8 @@ function doRender() {
     return;
   }
   lastRender = res;
-  $("sizeLabel").textContent = `${res.length_dots} × 96 dots · 热敏黑白`;
+  const { w: dotsW, h: dotsH } = canvasSize();
+  $("sizeLabel").textContent = `${dotsW} × ${dotsH} dots · ${state.vertical ? "竖排" : "横排"}热敏黑白`;
   const hintEl = $("renderHint");
   if (res.warnings && res.warnings.length > 0) {
     hintEl.textContent = res.warnings.join("；");
@@ -336,12 +354,12 @@ function doRender() {
 }
 
 function clampBlocks() {
-  const maxW = state.length_mm * 8;
+  const { w: maxW, h: maxH } = canvasSize();
   state.text_blocks.forEach((b) => {
     b.width_dots = Math.max(8, Math.min(maxW, b.width_dots));
-    b.height_dots = Math.max(8, Math.min(96, b.height_dots));
+    b.height_dots = Math.max(8, Math.min(maxH, b.height_dots));
     b.x_dots = Math.max(0, Math.min(maxW - b.width_dots, b.x_dots));
-    b.y_dots = Math.max(0, Math.min(96 - b.height_dots, b.y_dots));
+    b.y_dots = Math.max(0, Math.min(maxH - b.height_dots, b.y_dots));
   });
 }
 
@@ -390,10 +408,11 @@ canvas.addEventListener("pointermove", (e) => {
   canvas.style.cursor = "grabbing";
   const r = getLabelRect();
   const b = state.text_blocks[dragState.idx];
+  const { w: maxW, h: maxH } = canvasSize();
   const dx = Math.round((e.clientX - dragState.startX) / r.scale);
   const dy = Math.round((e.clientY - dragState.startY) / r.scale);
-  b.x_dots = Math.max(0, Math.min(state.length_mm * 8 - b.width_dots, dragState.origX + dx));
-  b.y_dots = Math.max(0, Math.min(96 - b.height_dots, dragState.origY + dy));
+  b.x_dots = Math.max(0, Math.min(maxW - b.width_dots, dragState.origX + dx));
+  b.y_dots = Math.max(0, Math.min(maxH - b.height_dots, dragState.origY + dy));
   $("blockX").value = b.x_dots;
   $("blockY").value = b.y_dots;
   scheduleRender(true);
@@ -411,9 +430,10 @@ canvas.addEventListener("keydown", (e) => {
   if (!delta) return;
   e.preventDefault();
   const step = e.shiftKey ? 8 : 1;
+  const { w: maxW, h: maxH } = canvasSize();
   const b = currentBlock();
-  b.x_dots = Math.max(0, Math.min(state.length_mm * 8 - b.width_dots, b.x_dots + delta[0] * step));
-  b.y_dots = Math.max(0, Math.min(96 - b.height_dots, b.y_dots + delta[1] * step));
+  b.x_dots = Math.max(0, Math.min(maxW - b.width_dots, b.x_dots + delta[0] * step));
+  b.y_dots = Math.max(0, Math.min(maxH - b.height_dots, b.y_dots + delta[1] * step));
   syncUiFromState();
   scheduleRender(true);
 });
@@ -551,6 +571,17 @@ function bindEvents() {
     scheduleRender(true);
   });
 
+  $("btnRotateCanvas").addEventListener("click", () => {
+    state.vertical = !state.vertical;
+    state.text_blocks.forEach((b) => {
+      [b.x_dots, b.y_dots] = [b.y_dots, b.x_dots];
+      [b.width_dots, b.height_dots] = [b.height_dots, b.width_dots];
+    });
+    clampBlocks();
+    syncUiFromState();
+    scheduleRender(true);
+  });
+
   $("blockSelector").addEventListener("change", (e) => {
     state.active_block = parseInt(e.target.value, 10) || 0;
     syncUiFromState();
@@ -615,15 +646,17 @@ function bindEvents() {
   $("btnAddBlock").addEventListener("click", () => {
     if (state.text_blocks.length >= 32) return;
     const old = currentBlock();
-    const maxW = state.length_mm * 8;
+    const { w: maxW, h: maxH } = canvasSize();
     const m = state.margin_dots;
+    const newW = state.vertical ? maxW - 2 * m : Math.min(120, maxW - 2 * m);
+    const newH = state.vertical ? Math.min(120, maxH - 2 * m) : maxH - 2 * m;
     state.text_blocks.push({
       ...old,
       text: "新文字",
-      x_dots: Math.min(old.x_dots + 12, maxW - Math.min(120, maxW - 2 * m)),
-      y_dots: m,
-      width_dots: Math.min(120, maxW - 2 * m),
-      height_dots: 96 - 2 * m,
+      x_dots: state.vertical ? m : Math.min(old.x_dots + 12, maxW - newW),
+      y_dots: state.vertical ? Math.min(old.y_dots + 12, maxH - newH) : m,
+      width_dots: newW,
+      height_dots: newH,
     });
     state.active_block = state.text_blocks.length - 1;
     clampBlocks();
@@ -665,7 +698,8 @@ function bindEvents() {
     const count = state.text_blocks.length;
     const m = state.margin_dots;
     const gap = 4;
-    const total = (horizontal ? state.length_mm * 8 : 96) - 2 * m;
+    const { w: maxW, h: maxH } = canvasSize();
+    const total = (horizontal ? maxW : maxH) - 2 * m;
     const cell = Math.floor((total - gap * (count - 1)) / count);
     if (cell < 8) {
       setNotice("这个方向放不下所有文字块，请增加标签长度或减少文字块。", true);
@@ -674,8 +708,8 @@ function bindEvents() {
     state.text_blocks.forEach((b, idx) => {
       b.x_dots = horizontal ? m + idx * (cell + gap) : m;
       b.y_dots = horizontal ? m : m + idx * (cell + gap);
-      b.width_dots = horizontal ? cell : state.length_mm * 8 - 2 * m;
-      b.height_dots = horizontal ? 96 - 2 * m : cell;
+      b.width_dots = horizontal ? cell : maxW - 2 * m;
+      b.height_dots = horizontal ? maxH - 2 * m : cell;
     });
     syncUiFromState();
     scheduleRender(true);
@@ -729,14 +763,15 @@ function bindEvents() {
       state.mode = "text";
       state.length_mm = parseInt(btn.dataset.len, 10) || 40;
       const m = state.margin_dots;
+      const { w: maxW, h: maxH } = canvasSize();
       state.text_blocks = [
         {
           ...currentBlock(),
           text: btn.dataset.text,
           x_dots: m,
           y_dots: m,
-          width_dots: state.length_mm * 8 - 2 * m,
-          height_dots: 96 - 2 * m,
+          width_dots: maxW - 2 * m,
+          height_dots: maxH - 2 * m,
         },
       ];
       state.active_block = 0;
@@ -797,17 +832,19 @@ function bindEvents() {
       state.qr_caption = sp.qr_caption || "";
       state.threshold = sp.threshold ?? 160;
       state.dither = Boolean(sp.dither);
+      state.vertical = Boolean(sp.vertical);
       if (Array.isArray(sp.text_blocks) && sp.text_blocks.length > 0) {
         state.text_blocks = sp.text_blocks;
       } else {
         const m = state.margin_dots;
+        const { w: maxW, h: maxH } = canvasSize();
         state.text_blocks = [
           {
             text: sp.text || "",
             x_dots: m,
             y_dots: m,
-            width_dots: state.length_mm * 8 - 2 * m,
-            height_dots: 96 - 2 * m,
+            width_dots: maxW - 2 * m,
+            height_dots: maxH - 2 * m,
             font_family: sp.font_family || "微软雅黑",
             font_px: sp.font_px || 32,
             bold: sp.bold ?? true,

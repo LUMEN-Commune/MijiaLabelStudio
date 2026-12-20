@@ -65,6 +65,7 @@ class LabelSpec:
     threshold: int = 160
     dither: bool = False
     text_blocks: list[TextBlock] = field(default_factory=list)
+    vertical: bool = False
 
 
 @dataclass(slots=True)
@@ -112,6 +113,7 @@ def _validate(spec: LabelSpec) -> None:
     _plain_bool(spec.bold, "bold")
     _plain_bool(spec.autofit, "autofit")
     _plain_bool(spec.dither, "dither")
+    _plain_bool(spec.vertical, "vertical")
     if spec.font_family not in _FONT_CANDIDATES:
         raise ValueError("font_family 必须是 微软雅黑、黑体、宋体 或 Arial")
     if spec.align not in {"left", "center", "right"}:
@@ -126,7 +128,9 @@ def _validate(spec: LabelSpec) -> None:
         raise ValueError("二维码内容不能为空")
     if spec.mode == "image" and not spec.image_path:
         raise ValueError("请选择本地图像文件")
-    if PRINT_WIDTH_DOTS - 2 * spec.margin_dots <= 0:
+    canvas_w = PRINT_WIDTH_DOTS if spec.vertical else spec.length_mm * DOTS_PER_MM
+    canvas_h = spec.length_mm * DOTS_PER_MM if spec.vertical else PRINT_WIDTH_DOTS
+    if canvas_w - 2 * spec.margin_dots <= 0 or canvas_h - 2 * spec.margin_dots <= 0:
         raise ValueError("边距过大，没有可打印区域")
     if type(spec.text_blocks) is not list:
         raise ValueError("text_blocks 必须是 TextBlock 列表")
@@ -160,8 +164,8 @@ def _validate(spec: LabelSpec) -> None:
         if type(block.valign) is not str or block.valign not in {"top", "center", "bottom"}:
             raise ValueError(f"第 {index} 个文字块的 valign 必须是 top、center 或 bottom")
         if (
-            block.x_dots + block.width_dots > spec.length_mm * DOTS_PER_MM
-            or block.y_dots + block.height_dots > PRINT_WIDTH_DOTS
+            block.x_dots + block.width_dots > canvas_w
+            or block.y_dots + block.height_dots > canvas_h
         ):
             raise ValueError(f"第 {index} 个文字块超出标签范围")
     if block_text_bytes > 8192:
@@ -434,11 +438,16 @@ def _render_qr(spec: LabelSpec, canvas: Image.Image, warnings: list[str]) -> int
     chosen_scale = max_scale
     if spec.qr_caption:
         for scale in range(max_scale, 1, -1):
-            caption_width = avail_w - modules * scale - gap
-            if caption_width <= 0:
+            if spec.vertical:
+                caption_w = avail_w
+                caption_h = avail_h - modules * scale - gap
+            else:
+                caption_w = avail_w - modules * scale - gap
+                caption_h = avail_h
+            if caption_w <= 0 or caption_h <= 0:
                 continue
             try:
-                caption_fit = _fit_text(spec, spec.qr_caption, caption_width, avail_h)
+                caption_fit = _fit_text(spec, spec.qr_caption, caption_w, caption_h)
             except ValueError:
                 continue
             chosen_scale = scale
@@ -447,10 +456,14 @@ def _render_qr(spec: LabelSpec, canvas: Image.Image, warnings: list[str]) -> int
             raise ValueError("二维码及说明文字无法完整放入标签")
 
     qr_size = modules * chosen_scale
-    caption_width = 0 if not spec.qr_caption else avail_w - qr_size - gap
-    content_width = qr_size + (gap + caption_width if spec.qr_caption else 0)
-    x0 = m + (avail_w - content_width) // 2
-    y0 = m + (avail_h - qr_size) // 2
+    if spec.vertical:
+        x0 = m + (avail_w - qr_size) // 2
+        y0 = m if spec.qr_caption else m + (avail_h - qr_size) // 2
+    else:
+        caption_width = 0 if not spec.qr_caption else avail_w - qr_size - gap
+        content_width = qr_size + (gap + caption_width if spec.qr_caption else 0)
+        x0 = m + (avail_w - content_width) // 2
+        y0 = m + (avail_h - qr_size) // 2
     draw = ImageDraw.Draw(canvas)
     for row, values in enumerate(matrix):
         for column, black in enumerate(values):
@@ -463,12 +476,16 @@ def _render_qr(spec: LabelSpec, canvas: Image.Image, warnings: list[str]) -> int
 
     effective = 0
     if spec.qr_caption:
-        caption_left = x0 + qr_size + gap
+        caption_box = (
+            (m, y0 + qr_size + gap, m + avail_w, m + avail_h)
+            if spec.vertical
+            else (x0 + qr_size + gap, m, m + avail_w, m + avail_h)
+        )
         effective = _draw_fitted_text(
             canvas,
             spec,
             spec.qr_caption,
-            (caption_left, m, m + avail_w, m + avail_h),
+            caption_box,
         )
         if effective < spec.font_px:
             warnings.append(f"说明字号已从 {spec.font_px}px 自动缩小为 {effective}px")
@@ -540,8 +557,8 @@ def _render_image(spec: LabelSpec, canvas: Image.Image) -> None:
     canvas.paste(mono, (x, y))
 
 
-def _pack_native(preview: Image.Image) -> bytes:
-    native = preview.transpose(Image.Transpose.ROTATE_90)
+def _pack_native(preview: Image.Image, vertical: bool = False) -> bytes:
+    native = preview if vertical else preview.transpose(Image.Transpose.ROTATE_90)
     if native.width != PRINT_WIDTH_DOTS:
         raise AssertionError("native raster width must be 96 dots")
     packed = bytearray()
@@ -561,7 +578,8 @@ def render_label(spec: LabelSpec) -> RenderResult:
 
     _validate(spec)
     length_dots = spec.length_mm * DOTS_PER_MM
-    canvas = Image.new("1", (length_dots, PRINT_WIDTH_DOTS), 1)
+    canvas_size = (PRINT_WIDTH_DOTS, length_dots) if spec.vertical else (length_dots, PRINT_WIDTH_DOTS)
+    canvas = Image.new("1", canvas_size, 1)
     warnings: list[str] = []
     effective_font_px = 0
     block_bounds: list[tuple[int, int, int, int]] = []
@@ -577,7 +595,7 @@ def render_label(spec: LabelSpec) -> RenderResult:
         _render_image(spec, canvas)
     return RenderResult(
         image=canvas,
-        raster=_pack_native(canvas),
+        raster=_pack_native(canvas, vertical=spec.vertical),
         length_dots=length_dots,
         warnings=warnings,
         effective_font_px=effective_font_px,
@@ -602,8 +620,9 @@ def render_display_preview(
         result = render_label(spec)
     if not isinstance(result, RenderResult):
         raise TypeError("result 必须是 RenderResult")
-    expected_size = (spec.length_mm * DOTS_PER_MM, PRINT_WIDTH_DOTS)
-    if result.length_dots != expected_size[0] or result.image.size != expected_size:
+    length_dots = spec.length_mm * DOTS_PER_MM
+    expected_size = (PRINT_WIDTH_DOTS, length_dots) if spec.vertical else (length_dots, PRINT_WIDTH_DOTS)
+    if result.length_dots != length_dots or result.image.size != expected_size:
         raise ValueError("result 与当前标签尺寸不匹配")
     if spec.mode != "text":
         return result.image.copy()
@@ -641,7 +660,7 @@ def render_display_preview(
             display,
             spec,
             spec.text,
-            (margin, margin, expected_size[0] - margin, PRINT_WIDTH_DOTS - margin),
+            (margin, margin, expected_size[0] - margin, expected_size[1] - margin),
             result.effective_font_px,
             scale,
         )

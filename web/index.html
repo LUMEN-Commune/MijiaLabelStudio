@@ -82,6 +82,7 @@
             <span id="sizeLabel" class="hint" style="margin-left:8px;">320 × 96 dots · 热敏黑白</span>
           </div>
           <div class="row">
+            <button id="btnRotateCanvas" class="btn chip" title="切换横排 / 竖排打印">↻ 横排打印</button>
             <label class="checkbox-label">
               <input id="smoothPreview" type="checkbox" checked />
               <span>清晰预览</span>
@@ -171,7 +172,7 @@
           </div>
           <div class="field">
             <label for="qrCaption">旁边的文字（可选，支持换行）</label>
-            <textarea id="qrCaption" rows="2" placeholder="可选，打印在二维码右侧，回车换行…"></textarea>
+            <textarea id="qrCaption" rows="2" placeholder="可选，横排打印在右侧、竖排打印在下方，回车换行…"></textarea>
           </div>
           <div class="hint">纸带较窄，请使用短内容，并在打印后用手机验证识读。</div>
         </div>

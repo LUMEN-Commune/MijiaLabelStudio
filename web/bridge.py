@@ -173,9 +173,9 @@ def apply_layout(spec_json: str, action: str, active: int = 0, arg: Any = None) 
         if action == "align":
             blocks = block_layout.align_blocks(spec.text_blocks, str(arg))
         elif action == "space_h":
-            blocks = block_layout.space_blocks(spec.text_blocks, spec.length_mm, int(arg), True)
+            blocks = block_layout.space_blocks(spec.text_blocks, spec.length_mm, int(arg), True, vertical=spec.vertical)
         elif action == "space_v":
-            blocks = block_layout.space_blocks(spec.text_blocks, spec.length_mm, int(arg), False)
+            blocks = block_layout.space_blocks(spec.text_blocks, spec.length_mm, int(arg), False, vertical=spec.vertical)
         elif action == "uniform":
             blocks = block_layout.uniform_font(spec, int(active))
         else:

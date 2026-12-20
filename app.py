@@ -163,6 +163,7 @@ class LabelPreview(QWidget):
         self._image = None
         self.smooth = False
         self.length_mm = 40
+        self.vertical = False
         self.error = ""
         self.blocks = []
         self.selected_block = -1
@@ -179,15 +180,20 @@ class LabelPreview(QWidget):
             self._drag_index = -1
         self.update()
 
+    def canvas_dots(self):
+        length_dots = self.length_mm * 8
+        return (96, length_dots) if self.vertical else (length_dots, 96)
+
     def label_rect(self):
-        dots = self.length_mm * 8
-        scale = max(.01, min((self.width()-80)/dots, (self.height()-74)/96, 3.0))
-        width, height = dots*scale, 96*scale
+        dots_w, dots_h = self.canvas_dots()
+        scale = max(.01, min((self.width()-80)/dots_w, (self.height()-74)/dots_h, 3.0))
+        width, height = dots_w*scale, dots_h*scale
         return QRectF((self.width()-width)/2, (self.height()-height)/2-18, width, height)
 
     def block_rect(self, index):
         target = self.label_rect()
-        scale = target.width()/(self.length_mm*8)
+        dots_w, _ = self.canvas_dots()
+        scale = target.width()/dots_w
         x, y, width, height = self.blocks[index]
         return QRectF(target.left()+x*scale, target.top()+y*scale, width*scale, height*scale)
 
@@ -217,12 +223,13 @@ class LabelPreview(QWidget):
 
     def mouseMoveEvent(self, event):
         if self.interactive and self._drag_index >= 0 and self._drag_start is not None:
-            scale = self.label_rect().width()/(self.length_mm*8)
+            dots_w, dots_h = self.canvas_dots()
+            scale = self.label_rect().width()/dots_w
             delta = event.position()-self._drag_start
             index = self._drag_index
             _, _, width, height = self.blocks[index]
-            x = max(0, min(self.length_mm*8-width, self._drag_origin[0]+round(delta.x()/scale)))
-            y = max(0, min(96-height, self._drag_origin[1]+round(delta.y()/scale)))
+            x = max(0, min(dots_w-width, self._drag_origin[0]+round(delta.x()/scale)))
+            y = max(0, min(dots_h-height, self._drag_origin[1]+round(delta.y()/scale)))
             self.blockMoved.emit(index, x, y)
             event.accept()
             return
@@ -243,9 +250,10 @@ class LabelPreview(QWidget):
         if self.interactive and delta and 0 <= self.selected_block < len(self.blocks):
             index = self.selected_block
             x, y, width, height = self.blocks[index]
+            dots_w, dots_h = self.canvas_dots()
             step = 8 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
-            self.blockMoved.emit(index, max(0, min(self.length_mm*8-width, x+delta[0]*step)),
-                                 max(0, min(96-height, y+delta[1]*step)))
+            self.blockMoved.emit(index, max(0, min(dots_w-width, x+delta[0]*step)),
+                                 max(0, min(dots_h-height, y+delta[1]*step)))
             event.accept()
             return
         super().keyPressEvent(event)
@@ -300,8 +308,9 @@ class LabelPreview(QWidget):
         for x in (target.left(), target.right()):
             painter.drawLine(int(x), int(y-4), int(x), int(y+4))
         painter.setPen(QColor("#6f858f"))
+        dim_text = f"12 mm  ×  {self.length_mm} mm" if self.vertical else f"{self.length_mm} mm  ×  12 mm"
         painter.drawText(QRectF(target.left(), y+2, target.width(), 22), Qt.AlignmentFlag.AlignCenter,
-                         f"{self.length_mm} mm  ×  12 mm")
+                         dim_text)
 
 
 def heading(text, name="Heading"):
@@ -459,6 +468,10 @@ class MainWindow(QMainWindow):
         self.preview_mode.setToolTip("清晰预览让屏幕文字更平滑；打印像素显示实际发送的黑白点阵。此选项只影响屏幕显示。")
         self.preview_mode.currentIndexChanged.connect(lambda: self.render_preview() if not self.restoring else None)
         preview_header.addWidget(self.preview_mode)
+        self.rotate_button = button("↻ 横排打印", self.toggle_orientation)
+        self.rotate_button.setCheckable(True)
+        self.rotate_button.setToolTip("旋转画布 90° 以支持竖排打印")
+        preview_header.addWidget(self.rotate_button)
         preview_header.addStretch()
         self.size_label = heading("320 × 96 dots  ·  热敏黑白", "Hint")
         preview_header.addWidget(self.size_label)
@@ -624,7 +637,8 @@ class MainWindow(QMainWindow):
         self.notice.setWordWrap(True)
         feedback = QHBoxLayout()
         feedback.addWidget(self.notice, 1)
-        self.extend_button = button("加长并等距", lambda: self.distribute_blocks(True, extend=True), "Primary")
+        self._extend_horizontal = True
+        self.extend_button = button("加长并等距", lambda: self.distribute_blocks(self._extend_horizontal, extend=True), "Primary")
         self.extend_button.hide()
         feedback.addWidget(self.extend_button)
         right.addLayout(feedback)
@@ -705,10 +719,29 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _legacy_block(spec):
+        cw, ch = (96, spec.length_mm*8) if spec.vertical else (spec.length_mm*8, 96)
         return TextBlock(text=spec.text, x_dots=spec.margin_dots, y_dots=spec.margin_dots,
-                         width_dots=spec.length_mm*8-2*spec.margin_dots,
-                         height_dots=96-2*spec.margin_dots, font_family=spec.font_family,
+                         width_dots=cw-2*spec.margin_dots,
+                         height_dots=ch-2*spec.margin_dots, font_family=spec.font_family,
                          font_px=spec.font_px, bold=spec.bold, align=spec.align, autofit=spec.autofit)
+
+    def _canvas_dots(self):
+        length_dots = self.length.value() * 8
+        return (96, length_dots) if self.rotate_button.isChecked() else (length_dots, 96)
+
+    def toggle_orientation(self):
+        if self.restoring or self.busy == "print_raster":
+            return
+        self._reset_layout_history()
+        self._sync_active_block()
+        vertical = self.rotate_button.isChecked()
+        self.rotate_button.setText("↻ 竖排打印" if vertical else "↻ 横排打印")
+        for block in self.text_blocks:
+            block.x_dots, block.y_dots = block.y_dots, block.x_dots
+            block.width_dots, block.height_dots = block.height_dots, block.width_dots
+        self._clamp_blocks()
+        self._load_active_controls()
+        self.render_preview()
 
     def _sync_active_block(self):
         if not self.text_blocks or not 0 <= self.active_block < len(self.text_blocks):
@@ -722,12 +755,12 @@ class MainWindow(QMainWindow):
             autofit=self.autofit.isChecked())
 
     def _clamp_blocks(self):
-        width = self.length.value()*8
+        width, height = self._canvas_dots()
         for block in self.text_blocks:
             block.width_dots = max(8, min(width, block.width_dots))
-            block.height_dots = max(8, min(96, block.height_dots))
+            block.height_dots = max(8, min(height, block.height_dots))
             block.x_dots = max(0, min(width-block.width_dots, block.x_dots))
-            block.y_dots = max(0, min(96-block.height_dots, block.y_dots))
+            block.y_dots = max(0, min(height-block.height_dots, block.y_dots))
 
     def _refresh_block_selector(self):
         previous = self.block_selector.blockSignals(True)
@@ -744,11 +777,12 @@ class MainWindow(QMainWindow):
         was_restoring, self.restoring = self.restoring, True
         try:
             block = self.text_blocks[self.active_block]
+            cw, ch = self._canvas_dots()
             for control, value, maximum, minimum in (
-                (self.block_x, block.x_dots, self.length.value()*8-block.width_dots, 0),
-                (self.block_y, block.y_dots, 96-block.height_dots, 0),
-                (self.block_width, block.width_dots, self.length.value()*8-block.x_dots, 8),
-                (self.block_height, block.height_dots, 96-block.y_dots, 8),
+                (self.block_x, block.x_dots, cw-block.width_dots, 0),
+                (self.block_y, block.y_dots, ch-block.height_dots, 0),
+                (self.block_width, block.width_dots, cw-block.x_dots, 8),
+                (self.block_height, block.height_dots, ch-block.y_dots, 8),
             ):
                 control.setRange(minimum/8, maximum/8)
                 control.setValue(value/8)
@@ -783,22 +817,26 @@ class MainWindow(QMainWindow):
             return
         self._reset_layout_history()
         self._sync_active_block()
-        margin, width = self.margin.value(), self.length.value()*8
+        margin = self.margin.value()
+        width, height = self._canvas_dots()
+        vertical = self.rotate_button.isChecked()
         first = self.text_blocks[0]
         split_first = len(self.text_blocks) == 1 and (
             first.x_dots, first.y_dots, first.width_dots, first.height_dots
-        ) == (margin, margin, width-2*margin, 96-2*margin)
+        ) == (margin, margin, width-2*margin, height-2*margin)
         old = self.text_blocks[self.active_block]
-        new = TextBlock(font_family=old.font_family, valign=old.valign, width_dots=min(140, width-2*margin),
+        new_w = width-2*margin if vertical else min(140, width-2*margin)
+        new_h = min(140, height-2*margin) if vertical else height-2*margin
+        new = TextBlock(font_family=old.font_family, valign=old.valign, width_dots=new_w, height_dots=new_h,
                         x_dots=margin, y_dots=margin)
         if not split_first:
             new.x_dots = min(old.x_dots+8, width-new.width_dots)
-            new.y_dots = min(old.y_dots+8, 96-new.height_dots)
+            new.y_dots = min(old.y_dots+8, height-new.height_dots)
         self.text_blocks.append(new)
         self.active_block = len(self.text_blocks)-1
         self._load_active_controls()
         if split_first:
-            self.arrange_text_blocks(True)
+            self.arrange_text_blocks(not vertical)
         else:
             self.render_preview()
         self.text.setFocus()
@@ -810,8 +848,9 @@ class MainWindow(QMainWindow):
         self._reset_layout_history()
         self._sync_active_block()
         block = replace(self.text_blocks[self.active_block])
-        block.x_dots = min(block.x_dots+8, self.length.value()*8-block.width_dots)
-        block.y_dots = min(block.y_dots+8, 96-block.height_dots)
+        cw, ch = self._canvas_dots()
+        block.x_dots = min(block.x_dots+8, cw-block.width_dots)
+        block.y_dots = min(block.y_dots+8, ch-block.height_dots)
         self.text_blocks.append(block)
         self.active_block = len(self.text_blocks)-1
         self._load_active_controls()
@@ -831,7 +870,8 @@ class MainWindow(QMainWindow):
             return
         self._sync_active_block()
         count, margin, gap = len(self.text_blocks), self.margin.value(), 4
-        total = (self.length.value()*8 if horizontal else 96)-2*margin
+        cw, ch = self._canvas_dots()
+        total = (cw if horizontal else ch)-2*margin
         cell = (total-gap*(count-1))//count
         if cell < 8:
             self._notice("这个方向放不下所有文字块，请增加标签长度或减少文字块。", True)
@@ -840,8 +880,8 @@ class MainWindow(QMainWindow):
         for index, block in enumerate(self.text_blocks):
             block.x_dots = margin+index*(cell+gap) if horizontal else margin
             block.y_dots = margin if horizontal else margin+index*(cell+gap)
-            block.width_dots = cell if horizontal else self.length.value()*8-2*margin
-            block.height_dots = 96-2*margin if horizontal else cell
+            block.width_dots = cell if horizontal else cw-2*margin
+            block.height_dots = ch-2*margin if horizontal else cell
         self._load_active_controls()
         self.render_preview()
 
@@ -907,18 +947,20 @@ class MainWindow(QMainWindow):
         self._sync_active_block()
         self._snap_gap()
         gap, length = self._gap_dots(), self.length.value()
+        vertical = self.rotate_button.isChecked()
         try:
-            blocks = space_blocks(self.text_blocks, length, gap, horizontal)
+            blocks = space_blocks(self.text_blocks, length, gap, horizontal, vertical=vertical)
         except LayoutOverflow as exc:
-            can_extend = horizontal and exc.length_mm <= self.length.maximum()
+            can_extend = exc.length_mm is not None and exc.length_mm <= self.length.maximum()
             if not (extend and can_extend):
                 self._notice(str(exc), True)
                 if can_extend:
+                    self._extend_horizontal = horizontal
                     self.extend_button.setText(f"加长至 {exc.length_mm} mm 并等距")
                     self.extend_button.show()
                 return
             length = exc.length_mm
-            blocks = space_blocks(self.text_blocks, length, gap, horizontal)
+            blocks = space_blocks(self.text_blocks, length, gap, horizontal, vertical=vertical)
         axis = "横向" if horizontal else "纵向"
         self._apply_layout(blocks, f"已按{axis}排列 {len(blocks)} 个文字框，框间距 {self.gap.value():g} mm。", length)
 
@@ -938,8 +980,9 @@ class MainWindow(QMainWindow):
         block = self.text_blocks[index]
         if (block.x_dots, block.y_dots) != (x, y):
             self._reset_layout_history()
-        block.x_dots = max(0, min(self.length.value()*8-block.width_dots, x))
-        block.y_dots = max(0, min(96-block.height_dots, y))
+        cw, ch = self._canvas_dots()
+        block.x_dots = max(0, min(cw-block.width_dots, x))
+        block.y_dots = max(0, min(ch-block.height_dots, y))
         self._update_geometry_controls()
         self.render_preview()
 
@@ -948,12 +991,15 @@ class MainWindow(QMainWindow):
             return
         self._reset_layout_history()
         self._sync_active_block()
-        width, margin = self.length.value()*8, self.margin.value()
-        if width != self._last_length_dots and len(self.text_blocks) == 1:
+        length_dots, margin = self.length.value()*8, self.margin.value()
+        if length_dots != self._last_length_dots and len(self.text_blocks) == 1:
             block = self.text_blocks[0]
-            if (block.x_dots, block.width_dots) == (margin, self._last_length_dots-2*margin):
-                block.width_dots = width-2*margin
-        self._last_length_dots = width
+            if self.rotate_button.isChecked():
+                if (block.y_dots, block.height_dots) == (margin, self._last_length_dots-2*margin):
+                    block.height_dots = length_dots-2*margin
+            elif (block.x_dots, block.width_dots) == (margin, self._last_length_dots-2*margin):
+                block.width_dots = length_dots-2*margin
+        self._last_length_dots = length_dots
         self._clamp_blocks()
         self._update_geometry_controls()
         self._refresh_block_selector()
@@ -972,6 +1018,7 @@ class MainWindow(QMainWindow):
             qr_data=self.qr_data.text(), qr_caption=self.qr_caption.text(),
             image_path=self.current_image, threshold=self.threshold.value(), dither=self.dither.isChecked(),
             text_blocks=[replace(block) for block in self.text_blocks],
+            vertical=self.rotate_button.isChecked(),
         )
 
     def apply_spec(self, spec, gap_dots=None):
@@ -981,6 +1028,8 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentIndex(("text", "qr", "image").index(spec.mode))
             self.length.setValue(spec.length_mm)
             self.margin.setValue(spec.margin_dots)
+            self.rotate_button.setChecked(spec.vertical)
+            self.rotate_button.setText("↻ 竖排打印" if spec.vertical else "↻ 横排打印")
             if gap_dots is not None:
                 self.gap.setValue(gap_dots / DOTS_PER_MM)
             self.text_blocks = ([replace(block) for block in spec.text_blocks]
@@ -1002,6 +1051,7 @@ class MainWindow(QMainWindow):
     def render_preview(self):
         self.render_timer.stop()
         self.preview.length_mm = self.length.value()
+        self.preview.vertical = self.rotate_button.isChecked()
         try:
             spec = self.spec()
             self.preview.set_blocks(spec.text_blocks if spec.mode == "text" else [], self.active_block,
@@ -1010,7 +1060,9 @@ class MainWindow(QMainWindow):
             smooth = self.preview_mode.currentData() == "smooth" and spec.mode == "text"
             display_image = render_display_preview(spec, self.last_result) if smooth else None
             self.preview.set_label(self.last_result, display_image=display_image, smooth=smooth)
-            self.size_label.setText(f"{self.last_result.length_dots} × 96 dots  ·  热敏黑白")
+            cw, ch = self.last_result.image.size
+            orient = "竖排" if spec.vertical else "横排"
+            self.size_label.setText(f"{cw} × {ch} dots  ·  {orient}热敏黑白")
             hint = ("点击编号框选择文字，拖动调整位置；方向键微调，Shift + 方向键移动 1 mm。"
                     if spec.mode == "text" else "预览与发送到打印机的黑白图像一致。")
             warnings = self.last_result.warnings
@@ -1051,7 +1103,7 @@ class MainWindow(QMainWindow):
             LOG.info("Draft was not restored", exc_info=True)
 
     def preset(self, text, length):
-        self.apply_spec(LabelSpec(text=text, length_mm=length))
+        self.apply_spec(LabelSpec(text=text, length_mm=length, vertical=self.rotate_button.isChecked()))
         self._notice("已载入常用标签，可以继续修改。")
 
     def _notice(self, message, error=False):
@@ -1073,6 +1125,7 @@ class MainWindow(QMainWindow):
         self.copies.setEnabled(not self.busy)
         self.editor_panel.setEnabled(self.busy != "print_raster")
         self.presets_panel.setEnabled(self.busy != "print_raster")
+        self.rotate_button.setEnabled(self.busy != "print_raster")
         self.add_block_button.setEnabled(len(self.text_blocks) < 32)
         self.duplicate_block_button.setEnabled(len(self.text_blocks) < 32)
         self.delete_block_button.setEnabled(len(self.text_blocks) > 1)
