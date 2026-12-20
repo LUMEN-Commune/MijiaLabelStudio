@@ -62,8 +62,21 @@ def _web_font_path(family: str, bold: bool) -> Path:
     raise ValueError("尚未加载可用字体，请点击“读取本机字体”或“上传字体文件”。")
 
 
-# Patch label_renderer to resolve fonts from Pyodide's virtual filesystem.
+def _web_font_face(family: str, bold: bool) -> tuple[Path, int]:
+    return _web_font_path(family, bold), 0
+
+
+def _web_is_supported_font_family(family: object) -> bool:
+    return isinstance(family, str) and bool(family) and "\x00" not in family
+
+
+# Patch label_renderer to resolve fonts from Pyodide's virtual filesystem
+# (covers both upstream _font_path and extended _font_face/_is_supported_font_family).
 label_renderer._font_path = _web_font_path
+if hasattr(label_renderer, "_font_face"):
+    label_renderer._font_face = _web_font_face
+if hasattr(label_renderer, "_is_supported_font_family"):
+    label_renderer._is_supported_font_family = _web_is_supported_font_family
 
 
 def register_font(family: str, filename: str, raw_bytes: Any, bold: bool = False, make_default: bool = False) -> str:
@@ -218,6 +231,14 @@ class _WebBleServices:
     def get_service(self, uuid: str) -> _WebBleService | None:
         return self._services.get(uuid.lower())
 
+    def get_characteristic(self, uuid: str) -> _WebBleChar | None:
+        key = uuid.lower()
+        for service in self._services.values():
+            char = service.get_characteristic(key)
+            if char is not None:
+                return char
+        return None
+
 
 class WebBleClient:
     """BleakClient-compatible adapter backed by browser Web Bluetooth."""
@@ -271,7 +292,9 @@ class WebBleClient:
         await char._js.startNotifications()
 
     async def write_gatt_char(self, char: _WebBleChar, data: bytes, response: bool = False) -> None:
-        arr = to_js(bytearray(data))
+        # Copy out of WASM linear memory into a standalone JS Uint8Array so
+        # Chrome Web Bluetooth never rejects a shared/WASM-backed buffer view.
+        arr = js.Uint8Array.new(list(data))
         if not response and hasattr(char._js, "writeValueWithoutResponse"):
             await char._js.writeValueWithoutResponse(arr)
         else:

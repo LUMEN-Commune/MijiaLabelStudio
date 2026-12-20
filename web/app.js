@@ -803,16 +803,12 @@ function bindEvents() {
 
   $("btnConnect").addEventListener("click", async () => {
     if (!navigator.bluetooth) {
-      setNotice("当前浏览器不支持 Web Bluetooth，请使用 Chrome 或 Edge。", true);
+      setNotice("当前浏览器不支持 Web Bluetooth，请使用 Chrome/Edge 并通过 localhost 或 HTTPS 打开。", true);
       return;
     }
     try {
       const device = await navigator.bluetooth.requestDevice({
-        filters: [
-          { services: [SERVICE_UUID] },
-          { namePrefix: "MJBQDYJ" },
-          { namePrefix: "Mi" },
-        ],
+        acceptAllDevices: true,
         optionalServices: [SERVICE_UUID],
       });
       await connectBleDevice(device);
@@ -881,7 +877,10 @@ async function boot() {
   syncUiFromState();
 
   if (!navigator.bluetooth) {
-    $("bleHint").textContent = "当前浏览器不支持 Web Bluetooth（仍可离线编辑和导出 PNG；蓝牙打印请使用 Chrome/Edge）。";
+    const secureHint = window.isSecureContext
+      ? "当前浏览器未启用 Web Bluetooth（Linux Chrome/Edge 请在 chrome://flags/#enable-experimental-web-platform-features 中启用，或检查蓝牙支持）。"
+      : "当前页面非安全上下文，Web Bluetooth 必须通过 http://localhost 或 https:// 访问。";
+    $("bleHint").textContent = secureHint;
   }
 
   try {
